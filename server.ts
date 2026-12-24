@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import cookieParser from 'cookie-parser';
 import express, {type Request, type Response} from 'express';
 import path from 'path';
 import {and, asc, desc, eq} from 'drizzle-orm';
@@ -40,67 +41,23 @@ import {
   clearUserPlannerData,
   ensureIbadahSettings,
   ensurePreferences,
-  getOrCreateUser,
   seedStarterDataForUser,
   seedStarterNotebooksForUser,
 } from './src/db/seed.ts';
-import {requireAuth, type AuthRequest} from './src/middleware/auth.ts';
+import {isAllowedOrigin} from './src/lib/auth-crypto.ts';
+import {
+  createRateLimiter,
+  requireAuth,
+  requireSameOriginForMutation,
+  type AuthRequest,
+} from './src/middleware/auth.ts';
+import {authRouter} from './src/routes/auth.ts';
 
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 
 const IS_PROD = process.env.NODE_ENV === 'production';
-
-// Explicit CORS origin allowlist (never wildcard '*' on authenticated APIs)
-function buildAllowedOrigins(): Set<string> {
-  const allowed = new Set<string>();
-  const rawList = [
-    process.env.APP_URL,
-    ...(process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(',') : []),
-  ];
-  for (const item of rawList) {
-    if (!item) continue;
-    try {
-      allowed.add(new URL(item.trim()).origin);
-    } catch {
-      // Ignore malformed origin entries
-    }
-  }
-  return allowed;
-}
-
-const STATIC_ALLOWED_ORIGINS = buildAllowedOrigins();
-
-function isAllowedOrigin(origin: string | undefined, req: Request): boolean {
-  if (!origin) return true; // Same-origin / non-browser request without Origin header
-  let parsedOrigin: string;
-  let hostname: string;
-  try {
-    const parsed = new URL(origin);
-    parsedOrigin = parsed.origin;
-    hostname = parsed.hostname;
-  } catch {
-    return false;
-  }
-  if (STATIC_ALLOWED_ORIGINS.has(parsedOrigin)) return true;
-
-  // Allow exact same-host origin (handles Cloud Run / reverse-proxy domains)
-  const forwardedHost = (req.headers['x-forwarded-host'] as string | undefined)?.split(',')[0]?.trim();
-  const host = (forwardedHost || req.headers.host || '').trim();
-  if (host) {
-    const proto = (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim() || req.protocol;
-    if (parsedOrigin === `${proto}://${host}` || parsedOrigin === `https://${host}`) {
-      return true;
-    }
-  }
-
-  // Allow localhost dev origins only outside production
-  if (!IS_PROD && (hostname === 'localhost' || hostname === '127.0.0.1')) {
-    return true;
-  }
-  return false;
-}
 
 // Security headers middleware
 app.use((req: Request, res: Response, next) => {
@@ -118,12 +75,12 @@ app.use((req: Request, res: Response, next) => {
         "default-src 'self'",
         "base-uri 'self'",
         "object-src 'none'",
-        "script-src 'self' https://apis.google.com https://*.firebaseapp.com",
+        "script-src 'self'",
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "font-src 'self' https://fonts.gstatic.com data:",
         "img-src 'self' data: blob: https://*.googleusercontent.com https://*.ggpht.com",
-        "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://firebaseinstallations.googleapis.com",
-        "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
+        "connect-src 'self' https://api.aladhan.com",
+        "frame-src 'self'",
         "worker-src 'self' blob:",
         "manifest-src 'self'",
         "frame-ancestors 'self' https://aistudio.google.com https://*.google.com https://*.usercontent.goog",
@@ -146,8 +103,9 @@ app.use((req: Request, res: Response, next) => {
       }
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
       res.setHeader('Access-Control-Max-Age', '600');
     }
     if (req.method === 'OPTIONS') {
@@ -170,41 +128,7 @@ app.use((req: Request, res: Response, next) => {
   return (isMediaRoute ? mediaJsonParser : defaultJsonParser)(req, res, next);
 });
 
-// Sliding-window rate limiter (in-memory per instance; back with Redis/Cloud Armor for multi-instance prod)
-interface RateBucket {
-  count: number;
-  resetAt: number;
-}
-function createRateLimiter(windowMs: number, maxRequests: number, label: string) {
-  const buckets = new Map<string, RateBucket>();
-  const timer = setInterval(() => {
-    const now = Date.now();
-    for (const [key, bucket] of buckets) {
-      if (bucket.resetAt <= now) buckets.delete(key);
-    }
-  }, Math.max(windowMs, 60_000));
-  timer.unref?.();
-
-  return (req: AuthRequest, res: Response, next: express.NextFunction) => {
-    const key = `${label}:${req.user?.uid ?? req.ip ?? 'unknown'}`;
-    const now = Date.now();
-    let bucket = buckets.get(key);
-    if (!bucket || bucket.resetAt <= now) {
-      bucket = {count: 0, resetAt: now + windowMs};
-      buckets.set(key, bucket);
-    }
-    bucket.count += 1;
-    res.setHeader('X-RateLimit-Limit', String(maxRequests));
-    res.setHeader('X-RateLimit-Remaining', String(Math.max(0, maxRequests - bucket.count)));
-    if (bucket.count > maxRequests) {
-      const retryAfter = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
-      res.setHeader('Retry-After', String(retryAfter));
-      res.status(429).json({error: 'Too many requests. Please pause for a moment and try again.'});
-      return;
-    }
-    next();
-  };
-}
+app.use(cookieParser());
 
 const apiGeneralLimiter = createRateLimiter(60_000, 240, 'api');
 const expensiveReadLimiter = createRateLimiter(60_000, 40, 'read');
@@ -251,14 +175,7 @@ function parseId(raw: string): number | null {
 }
 
 async function resolveUser(req: AuthRequest) {
-  const decoded = req.user!;
-  const email = decoded.email ?? `${decoded.uid}@youmi.app`;
-  const displayName =
-    (typeof decoded.name === 'string' && decoded.name.trim()) ||
-    email.split('@')[0] ||
-    'Friend';
-  const photoUrl = typeof decoded.picture === 'string' && isSafeImageSrc(decoded.picture) ? decoded.picture : '';
-  return getOrCreateUser(decoded.uid, email, displayName, photoUrl);
+  return req.user!;
 }
 
 function sendError(res: Response, error: unknown, fallback = 'Something went wrong. Please try again.') {
@@ -275,8 +192,11 @@ app.get('/api/health', (_req: Request, res: Response) => {
   res.json({status: 'ok'});
 });
 
-// All planner routes require verified Firebase ID token + general rate limiting
-app.use('/api', requireAuth, apiGeneralLimiter);
+// Authentication & Google OAuth routes (mounted before auth gate and SPA catch-all)
+app.use(authRouter);
+
+// All planner routes require a verified server-side session cookie, CSRF Origin check, and rate limiting
+app.use('/api', requireAuth, requireSameOriginForMutation, apiGeneralLimiter);
 
 // Bootstrap full planner snapshot for the signed-in user
 app.get('/api/bootstrap', expensiveReadLimiter, async (req: AuthRequest, res: Response) => {

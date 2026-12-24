@@ -1,4 +1,3 @@
-import {onAuthStateChanged, type User as FirebaseUser} from 'firebase/auth';
 import {
   BookHeart,
   Calendar,
@@ -39,7 +38,19 @@ import {SettingsView} from './components/views/SettingsView.tsx';
 import {TodayView} from './components/views/TodayView.tsx';
 import {WellnessSleepView} from './components/views/WellnessSleepView.tsx';
 import {detectTimeOfDay, isNightHour, toIsoDate} from './lib/dateUtils.ts';
-import {auth, authFetch, completeRedirectSignIn, logOut, signInWithGoogle} from './lib/firebase.ts';
+import {
+  authFetch,
+  confirmPasswordReset,
+  getAuthConfig,
+  getCurrentUser,
+  loginWithEmail,
+  logoutSession,
+  registerWithEmail,
+  requestPasswordReset,
+  signInWithGoogleOAuth,
+  type AuthConfig,
+  type AuthUser,
+} from './lib/auth-client.ts';
 import {LanguageProvider, LanguageSwitcher} from './lib/i18n.tsx';
 import {
   clearOfflineData,
@@ -116,7 +127,18 @@ function navText(item: NavItem, mode: LanguageMode): string {
 }
 
 export default function App() {
-  const [fbUser, setFbUser] = useState<FirebaseUser | null>(null);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [authConfig, setAuthConfig] = useState<AuthConfig>({
+    googleEnabled: false,
+    emailRecoveryEnabled: false,
+  });
+  const [resetToken, setResetToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    if (window.location.pathname === '/reset-password') {
+      return new URLSearchParams(window.location.search).get('token');
+    }
+    return null;
+  });
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [loadingData, setLoadingData] = useState(false);
@@ -218,26 +240,44 @@ export default function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  // Observe Firebase auth
+  // Load Express session user & public auth config
   useEffect(() => {
-    void completeRedirectSignIn();
-    const unsub = onAuthStateChanged(auth, (user) => {
-      setFbUser(user);
-      setAuthReady(true);
-      if (!user) {
-        setData(null);
-        setLoadError(null);
+    let active = true;
+    void (async () => {
+      try {
+        const [config, user] = await Promise.all([getAuthConfig(), getCurrentUser()]);
+        if (!active) return;
+        setAuthConfig(config);
+        setCurrentUser(user);
+        if (!user) {
+          setData(null);
+          setLoadError(null);
+        }
+      } catch {
+        if (!active) return;
+        setCurrentUser(null);
+      } finally {
+        if (active) setAuthReady(true);
       }
-    });
-    return unsub;
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
+
+  const currentUid = currentUser?.uid;
 
   const fetchBootstrap = useCallback(async () => {
     setLoadingData(true);
     setLoadError(null);
-    const uid = auth.currentUser?.uid;
+    const uid = currentUid;
     try {
       const res = await authFetch('/api/bootstrap');
+      if (res.status === 401) {
+        setCurrentUser(null);
+        setData(null);
+        return;
+      }
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.error || 'Could not load your planner right now.');
@@ -261,29 +301,29 @@ export default function App() {
     } finally {
       setLoadingData(false);
     }
-  }, [notify]);
+  }, [currentUid, notify]);
 
   useEffect(() => {
-    if (fbUser) {
+    if (currentUser) {
       void fetchBootstrap();
     }
-  }, [fbUser, fetchBootstrap]);
+  }, [currentUser, fetchBootstrap]);
 
   // Persist local read cache whenever planner data changes (debounced gently)
   useEffect(() => {
-    if (!fbUser || !data) return;
+    if (!currentUser || !data) return;
     const timer = window.setTimeout(() => {
-      saveCachedBootstrap(fbUser.uid, data);
+      saveCachedBootstrap(currentUser.uid, data);
     }, 800);
     return () => window.clearTimeout(timer);
-  }, [fbUser, data]);
+  }, [currentUser, data]);
 
   // Replay queued offline updates when connection returns
   useEffect(() => {
-    if (!fbUser) return;
+    if (!currentUser) return;
     const syncQueue = async () => {
       if (!navigator.onLine) return;
-      const {synced} = await flushOfflineQueue(fbUser.uid, authFetch);
+      const {synced} = await flushOfflineQueue(currentUser.uid, authFetch);
       if (synced > 0) {
         notify('Synced offline changes.', 'success');
         void fetchBootstrap();
@@ -291,7 +331,7 @@ export default function App() {
     };
     window.addEventListener('online', syncQueue);
     return () => window.removeEventListener('online', syncQueue);
-  }, [fbUser, fetchBootstrap, notify]);
+  }, [currentUser, fetchBootstrap, notify]);
 
   // Compute active theme & hero scene
   const isDark = useMemo(() => {
@@ -327,7 +367,7 @@ export default function App() {
     err instanceof Error && err.name === 'OfflineQueuedError';
 
   async function apiJson<T>(url: string, init: RequestInit): Promise<T> {
-    const uid = auth.currentUser?.uid;
+    const uid = currentUser?.uid;
     const method = (init.method ?? 'GET').toUpperCase();
     const canQueue = method === 'PATCH' || method === 'PUT' || method === 'DELETE';
 
@@ -340,6 +380,11 @@ export default function App() {
 
     try {
       const res = await authFetch(url, init);
+      if (res.status === 401) {
+        setCurrentUser(null);
+        setData(null);
+        throw new Error('Please sign in again.');
+      }
       if (!res.ok) {
         const errBody = await res.json().catch(() => ({}));
         throw new Error(errBody.error || 'Request failed. Please try again.');
@@ -357,19 +402,43 @@ export default function App() {
   }
 
   // Auth handlers
-  const handleSignIn = async () => {
+  const handleGoogleSignIn = async () => {
     setAuthError(null);
     try {
-      await signInWithGoogle();
+      const user = await signInWithGoogleOAuth();
+      if (user) {
+        setCurrentUser(user);
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Sign-in was cancelled or blocked.';
-      setAuthError(msg.includes('popup-closed') ? 'Sign-in window was closed before completing.' : 'Unable to sign in with Google. Please try again.');
+      setAuthError(err instanceof Error ? err.message : 'Unable to sign in with Google. Please try again.');
+    }
+  };
+
+  const handleEmailLogin = async (email: string, password: string) => {
+    setAuthError(null);
+    const user = await loginWithEmail({email, password});
+    setCurrentUser(user);
+  };
+
+  const handleEmailRegister = async (displayName: string, email: string, password: string) => {
+    setAuthError(null);
+    const user = await registerWithEmail({displayName, email, password});
+    setCurrentUser(user);
+  };
+
+  const handleClearResetToken = () => {
+    setResetToken(null);
+    if (window.location.pathname === '/reset-password') {
+      window.history.replaceState({}, document.title, '/');
     }
   };
 
   const handleSignOut = async () => {
-    clearOfflineData(fbUser?.uid);
-    await logOut();
+    clearOfflineData(currentUser?.uid);
+    await logoutSession();
+    setCurrentUser(null);
+    setData(null);
+    setLoadError(null);
     setSection('today');
     notify('Signed out gently.');
   };
@@ -1109,12 +1178,20 @@ export default function App() {
     );
   }
 
-  if (!fbUser) {
+  if (!currentUser) {
     return (
       <LanguageProvider mode={activeLang} onChangeMode={() => {}}>
         <SignInScreen
-          onSignIn={handleSignIn}
+          authConfig={authConfig}
+          initialResetToken={resetToken}
+          onGoogleSignIn={handleGoogleSignIn}
+          onEmailLogin={handleEmailLogin}
+          onEmailRegister={handleEmailRegister}
+          onForgotPassword={requestPasswordReset}
+          onResetPassword={confirmPasswordReset}
+          onClearResetToken={handleClearResetToken}
           error={authError}
+          onClearError={() => setAuthError(null)}
           isDark={isDark}
           onToggleTheme={toggleQuickTheme}
         />

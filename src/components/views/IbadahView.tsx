@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {addDays} from '../../lib/dateUtils.ts';
-import {authFetch} from '../../lib/firebase.ts';
+import {authFetch} from '../../lib/auth-client.ts';
 import {useLanguage} from '../../lib/i18n.tsx';
 import {FLOWER_LABELS, translateLookup} from '../../lib/translations.ts';
 import {

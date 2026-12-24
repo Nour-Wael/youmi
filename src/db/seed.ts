@@ -26,7 +26,6 @@ import {
   sleepLogs,
   tasks,
   transactions,
-  users,
   visionItems,
   waterLogs,
   wellnessLogs,
@@ -41,33 +40,6 @@ function isoDateOffset(daysOffset: number): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
-}
-
-export async function getOrCreateUser(
-  uid: string,
-  email: string,
-  displayName: string,
-  photoUrl: string,
-) {
-  try {
-    const safeName = (displayName || email.split('@')[0] || 'Friend').slice(0, 60);
-    const result = await db
-      .insert(users)
-      .values({uid, email, displayName: safeName, photoUrl: photoUrl || ''})
-      .onConflictDoUpdate({
-        target: users.uid,
-        set: {
-          email,
-          displayName: safeName,
-          photoUrl: photoUrl || '',
-        },
-      })
-      .returning();
-    return result[0];
-  } catch (error) {
-    console.error('Database user upsert failed:', error);
-    throw new Error('Could not load your account right now.', {cause: error});
-  }
 }
 
 export async function ensurePreferences(userId: number, firstName: string) {
