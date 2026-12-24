@@ -1,0 +1,6 @@
+{
+  "name": "YOUMI",
+  "description": "Your day, your way. A calm personal daily planner with time-of-day nature hero, interactive liquid water tracker, blooming flower habits, growing orchard, calendar, journal, goals, wellness, fitness, nutrition, finance, and notes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

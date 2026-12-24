@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="120" fill="#FFF8F0" />
+  <circle cx="256" cy="256" r="186" fill="#EAE3F6" opacity="0.72" />
+  <!-- Five soft botanical petals forming YOUMI blossom -->
+  <g transform="translate(256 256)">
+    <path d="M0 -132 C38 -108 54 -56 26 -14 C16 0 -16 0 -26 -14 C-54 -56 -38 -108 0 -132 Z" fill="#A995D1" />
+    <path d="M0 -132 C38 -108 54 -56 26 -14 C16 0 -16 0 -26 -14 C-54 -56 -38 -108 0 -132 Z" fill="#F1C5D0" transform="rotate(72)" />
+    <path d="M0 -132 C38 -108 54 -56 26 -14 C16 0 -16 0 -26 -14 C-54 -56 -38 -108 0 -132 Z" fill="#B8CEB2" transform="rotate(144)" />
+    <path d="M0 -132 C38 -108 54 -56 26 -14 C16 0 -16 0 -26 -14 C-54 -56 -38 -108 0 -132 Z" fill="#F1C5D0" transform="rotate(216)" />
+    <path d="M0 -132 C38 -108 54 -56 26 -14 C16 0 -16 0 -26 -14 C-54 -56 -38 -108 0 -132 Z" fill="#A995D1" transform="rotate(288)" />
+    <circle cx="0" cy="0" r="34" fill="#FFF8F0" />
+    <circle cx="0" cy="0" r="18" fill="#51445F" />
+  </g>
+</svg>

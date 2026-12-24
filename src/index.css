@@ -1,0 +1,516 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+  Optional Self-Hosted Font Declarations (/public/fonts)
+  YOUMI loads Quicksand and Caveat from Google Fonts by default in index.html.
+  To self-host, drop your .woff2 files into public/fonts/ and uncomment below
+  with your exact filenames:
+
+  @font-face {
+    font-family: 'Quicksand';
+    src: url('/fonts/<your-quicksand-file>.woff2') format('woff2');
+    font-weight: 400 700;
+    font-style: normal;
+    font-display: swap;
+  }
+
+  @font-face {
+    font-family: 'Caveat';
+    src: url('/fonts/<your-caveat-file>.woff2') format('woff2');
+    font-weight: 400 700;
+    font-style: normal;
+    font-display: swap;
+  }
+*/
+
+/*
+  Optional Local Thmanyah Font Setup (/public/fonts/thmanyah/)
+  Place your supplied Thmanyah font files in public/fonts/thmanyah/ and uncomment below
+  with your EXACT filenames (do not invent filenames):
+
+  @font-face {
+    font-family: 'Thmanyah';
+    src: url('/fonts/thmanyah/<your-thmanyah-regular-file>.woff2') format('woff2');
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+  }
+
+  @font-face {
+    font-family: 'Thmanyah';
+    src: url('/fonts/thmanyah/<your-thmanyah-bold-file>.woff2') format('woff2');
+    font-weight: 700;
+    font-style: normal;
+    font-display: swap;
+  }
+*/
+
+@theme {
+  --font-sans: 'Quicksand', 'Marhey', ui-rounded, system-ui, -apple-system, sans-serif;
+  --font-arabic: 'Marhey', 'Quicksand', ui-rounded, system-ui, -apple-system, sans-serif;
+  --font-hand: 'Caveat', 'Marhey', 'Segoe Script', cursive;
+
+  --color-cream: #FFF8F0;
+  --color-lavender-soft: #EAE3F6;
+  --color-lavender: #A995D1;
+  --color-blush: #F1C5D0;
+  --color-sage: #B8CEB2;
+  --color-plum: #51445F;
+  --color-muted: #85818D;
+}
+
+:root {
+  --bg-canvas: #FFF8F0;
+  --bg-surface: #FFFFFF;
+  --bg-surface-soft: #F7F1EB;
+  --bg-tint-lavender: #EAE3F6;
+  --bg-tint-blush: #FAE7EC;
+  --bg-tint-sage: #E6EFE3;
+  --border-subtle: rgba(81, 68, 95, 0.11);
+  --border-strong: rgba(81, 68, 95, 0.2);
+  --text-primary: #51445F;
+  --text-secondary: #6F647A;
+  --text-muted: #85818D;
+  --accent-lavender: #8E76C0;
+  --accent-lavender-soft: #A995D1;
+  --accent-blush: #DC94A7;
+  --accent-sage: #789B70;
+  --accent-amber: #C9915B;
+  --shadow-card: 0 10px 30px -18px rgba(81, 68, 95, 0.22);
+  --shadow-float: 0 18px 44px -18px rgba(81, 68, 95, 0.28);
+
+  /* Unified Responsive Typography Scale */
+  --type-hero: clamp(2rem, 1.75rem + 1vw, 2.5rem);         /* 32–40px */
+  --type-title: clamp(1.625rem, 1.45rem + 0.7vw, 2rem);    /* 26–32px */
+  --type-heading: clamp(1.25rem, 1.15rem + 0.4vw, 1.5rem); /* 20–24px */
+  --type-card: clamp(1.0625rem, 1rem + 0.25vw, 1.25rem);   /* 17–20px */
+  --type-body: clamp(0.9375rem, 0.9rem + 0.15vw, 1.0625rem); /* 15–17px */
+  --type-nav: clamp(0.875rem, 0.85rem + 0.12vw, 1rem);     /* 14–16px */
+  --type-caption: clamp(0.75rem, 0.72rem + 0.12vw, 0.875rem); /* 12–14px */
+  color-scheme: light;
+}
+
+.dark {
+  --bg-canvas: #221C2B;
+  --bg-surface: #2C2438;
+  --bg-surface-soft: #352C44;
+  --bg-tint-lavender: #3A304C;
+  --bg-tint-blush: #443140;
+  --bg-tint-sage: #2E3B35;
+  --border-subtle: rgba(234, 227, 246, 0.11);
+  --border-strong: rgba(234, 227, 246, 0.22);
+  --text-primary: #F4EEF9;
+  --text-secondary: #CFC5DC;
+  --text-muted: #A99DBB;
+  --accent-lavender: #BAA7E3;
+  --accent-lavender-soft: #A995D1;
+  --accent-blush: #E8B0BF;
+  --accent-sage: #9DC095;
+  --accent-amber: #E2B484;
+  --shadow-card: 0 14px 34px -20px rgba(10, 6, 18, 0.65);
+  --shadow-float: 0 22px 48px -18px rgba(10, 6, 18, 0.72);
+  color-scheme: dark;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: var(--type-body);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    line-height: 1.38;
+  }
+
+  .dark body {
+    letter-spacing: 0.008em;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  optgroup,
+  option {
+    font-family: inherit;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    font-family: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-lavender);
+    outline-offset: 2px;
+  }
+}
+
+.font-hand {
+  font-family: var(--font-hand);
+}
+
+.youmi-surface {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+}
+
+.youmi-surface-soft {
+  background-color: var(--bg-surface-soft);
+  border: 1px solid var(--border-subtle);
+}
+
+.youmi-hairline {
+  border-color: var(--border-subtle);
+}
+
+/* Signature Water Wave Motion */
+@keyframes youmi-wave-drift {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes youmi-wave-drift-reverse {
+  0% {
+    transform: translateX(-50%);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+.water-wave-front {
+  animation: youmi-wave-drift 6.5s linear infinite;
+}
+
+.water-wave-back {
+  animation: youmi-wave-drift-reverse 9.5s linear infinite;
+}
+
+/* Signature Flower Blooming Motion */
+@keyframes youmi-bloom-pop {
+  0% {
+    transform: scale(0.72) rotate(-14deg);
+    opacity: 0.7;
+  }
+  58% {
+    transform: scale(1.1) rotate(5deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+.animate-bloom {
+  animation: youmi-bloom-pop 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Gentle Orchard Tree Sway */
+@keyframes youmi-sway {
+  0%,
+  100% {
+    transform: rotate(-1.1deg);
+  }
+  50% {
+    transform: rotate(1.1deg);
+  }
+}
+
+.animate-sway {
+  transform-origin: bottom center;
+  animation: youmi-sway 5.8s ease-in-out infinite;
+}
+
+/* Subtle View Entrance */
+@keyframes youmi-fade-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-rise {
+  animation: youmi-fade-rise 280ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Gentle Breathing Orb (Wellness) */
+@keyframes youmi-breathe {
+  0%,
+  100% {
+    transform: scale(0.86);
+    opacity: 0.78;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 1;
+  }
+}
+
+.animate-breathe {
+  animation: youmi-breathe 8s ease-in-out infinite;
+}
+
+@keyframes youmi-ripple {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(1.85);
+    opacity: 0;
+  }
+}
+
+.animate-ripple {
+  animation: youmi-ripple 900ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Respect reduced motion accessibility preference */
+@media (prefers-reduced-motion: reduce) {
+  .water-wave-front,
+  .water-wave-back,
+  .animate-bloom,
+  .animate-sway,
+  .animate-fade-rise,
+  .animate-breathe,
+  .animate-ripple {
+    animation: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Quiet custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: rgba(133, 129, 141, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(133, 129, 141, 0.45);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.px-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+html,
+body {
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+/* ===== YOUMI Digital Scrapbook Paper & Book Effects ===== */
+.scrapbook-desk {
+  background-image:
+    radial-gradient(circle at 20% 20%, rgba(234, 227, 246, 0.45), transparent 45%),
+    radial-gradient(circle at 80% 80%, rgba(241, 197, 208, 0.32), transparent 45%);
+}
+
+.dark .scrapbook-desk {
+  background-image:
+    radial-gradient(circle at 20% 20%, rgba(112, 92, 146, 0.25), transparent 45%),
+    radial-gradient(circle at 80% 80%, rgba(132, 88, 108, 0.2), transparent 45%);
+}
+
+.paper-grain {
+  background-image: radial-gradient(rgba(81, 68, 95, 0.04) 0.7px, transparent 0.7px);
+  background-size: 9px 9px;
+}
+
+.book-page-left {
+  box-shadow:
+    inset -22px 0 32px -24px rgba(68, 52, 84, 0.26),
+    inset 1px 0 0 rgba(255, 255, 255, 0.65);
+}
+
+.book-page-right {
+  box-shadow:
+    inset 22px 0 32px -24px rgba(68, 52, 84, 0.26),
+    inset -1px 0 0 rgba(255, 255, 255, 0.65);
+}
+
+.book-stack-left {
+  box-shadow:
+    -3px 2px 0 #EFE7DC,
+    -6px 4px 0 #E5DCD0,
+    -12px 14px 32px -12px rgba(65, 50, 82, 0.32);
+}
+
+.book-stack-right {
+  box-shadow:
+    3px 2px 0 #EFE7DC,
+    6px 4px 0 #E5DCD0,
+    12px 14px 32px -12px rgba(65, 50, 82, 0.32);
+}
+
+.torn-paper-clip {
+  clip-path: polygon(
+    0% 6%, 7% 2%, 15% 7%, 24% 1%, 33% 6%, 42% 2%, 51% 7%, 60% 2%, 69% 6%, 78% 1%, 87% 6%, 95% 2%, 100% 7%,
+    100% 94%, 93% 98%, 84% 92%, 75% 98%, 66% 93%, 57% 99%, 47% 93%, 38% 98%, 29% 92%, 20% 98%, 11% 93%, 4% 99%, 0% 93%
+  );
+}
+
+.washi-tape-edge {
+  clip-path: polygon(
+    0% 0%, 100% 0%, 98% 20%, 100% 42%, 97% 64%, 100% 84%, 98% 100%,
+    0% 100%, 2% 82%, 0% 62%, 3% 40%, 0% 18%
+  );
+}
+
+@keyframes page-turn-next {
+  0% {
+    opacity: 0.45;
+    transform: perspective(1400px) rotateY(-12deg) translateX(12px);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1400px) rotateY(0deg) translateX(0);
+  }
+}
+
+@keyframes page-turn-prev {
+  0% {
+    opacity: 0.45;
+    transform: perspective(1400px) rotateY(12deg) translateX(-12px);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1400px) rotateY(0deg) translateX(0);
+  }
+}
+
+@keyframes book-open-reveal {
+  0% {
+    opacity: 0;
+    transform: perspective(1600px) scale(0.95) rotateY(-8deg);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1600px) scale(1) rotateY(0deg);
+  }
+}
+
+.animate-turn-next {
+  animation: page-turn-next 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-turn-prev {
+  animation: page-turn-prev 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-book-open {
+  animation: book-open-reveal 440ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.font-serif-soft {
+  font-family: Georgia, Cambria, 'Times New Roman', 'Marhey', serif;
+}
+
+.font-arabic {
+  font-family: var(--font-arabic);
+  letter-spacing: 0;
+  line-height: 1.72;
+}
+
+.font-quran {
+  font-family: var(--font-arabic);
+  letter-spacing: 0;
+  line-height: 2.15;
+}
+
+/* Arabic RTL typography integrity: keep connected ligatures & vertical dot clearance */
+html[dir='rtl'] {
+  letter-spacing: 0;
+}
+
+html[dir='rtl'] body,
+html[dir='rtl'].dark body {
+  font-family: var(--font-sans);
+  line-height: 1.68;
+  letter-spacing: 0;
+}
+
+html[dir='rtl'] h1,
+html[dir='rtl'] h2,
+html[dir='rtl'] h3,
+html[dir='rtl'] h4,
+html[dir='rtl'] p,
+html[dir='rtl'] button,
+html[dir='rtl'] a,
+html[dir='rtl'] label,
+html[dir='rtl'] span,
+html[dir='rtl'] input,
+html[dir='rtl'] textarea,
+html[dir='rtl'] select {
+  letter-spacing: 0;
+}
+
+html[dir='rtl'] .truncate {
+  padding-block: 0.1em;
+  line-height: 1.58;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-turn-next,
+  .animate-turn-prev,
+  .animate-book-open {
+    animation: none !important;
+  }
+}
+
