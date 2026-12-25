@@ -67,7 +67,7 @@ export function FitnessView({
         </p>
       </div>
 
-      <div className="youmi-surface grid grid-cols-3 gap-4 rounded-3xl p-5">
+      <div className="youmi-surface grid grid-cols-3 gap-2.5 rounded-3xl p-4 sm:gap-4 sm:p-5">
         <div>
           <p className="text-xs text-[var(--text-muted)]">{t('Last 7 days', 'آخر ٧ أيام')}</p>
           <p className="mt-1 text-2xl font-bold text-[var(--text-primary)] tabular-nums">
@@ -84,7 +84,7 @@ export function FitnessView({
         </div>
       </div>
 
-      <form onSubmit={(e) => void handleSubmit(e)} className="youmi-surface grid grid-cols-1 gap-3 rounded-3xl p-5 sm:grid-cols-6 sm:items-end">
+      <form onSubmit={(e) => void handleSubmit(e)} className="youmi-surface grid grid-cols-1 gap-3 rounded-3xl p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-6 lg:items-end">
         <div className="sm:col-span-2">
           <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">{t('Workout or movement', 'التمرين أو النشاط')}</label>
           <input
@@ -118,10 +118,10 @@ export function FitnessView({
         <button type="submit" className="flex h-[38px] items-center justify-center gap-1.5 rounded-2xl bg-[var(--accent-lavender)] px-4 text-sm font-semibold text-white">
           <Plus className="h-4 w-4" /> {t('Log', 'تسجيل')}
         </button>
-        <div className="sm:col-span-2">
+        <div className="sm:col-span-2 lg:col-span-2">
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-soft)] px-3 py-2 text-xs tabular-nums" />
         </div>
-        <div className="sm:col-span-4">
+        <div className="sm:col-span-2 lg:col-span-4">
           <input type="text" dir="auto" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={t('Notes (how you felt, route, or focus)...', 'ملاحظات (شعوركِ، المسار، أو تركيزكِ)...')} className="w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-soft)] px-3.5 py-2 text-xs" />
         </div>
       </form>

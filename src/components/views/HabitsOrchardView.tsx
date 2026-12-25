@@ -145,7 +145,7 @@ export function HabitsOrchardView({
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center rounded-2xl bg-[var(--bg-surface)] p-1 border border-[var(--border-subtle)]">
             <button
               type="button"
@@ -182,7 +182,7 @@ export function HabitsOrchardView({
       </div>
 
       {/* Quiet Summary Strip */}
-      <div className="youmi-surface grid grid-cols-3 gap-4 rounded-3xl p-5">
+      <div className="youmi-surface grid grid-cols-3 gap-2.5 rounded-3xl p-4 sm:gap-4 sm:p-5">
         <div>
           <p className="text-xs text-[var(--text-muted)]">{t('Bloomed today', 'تفتحت اليوم')}</p>
           <p className="mt-1 text-2xl font-bold text-[var(--text-primary)] tabular-nums">
@@ -279,7 +279,7 @@ export function HabitsOrchardView({
 
                 {/* Last 7 days gentle flower history */}
                 <div className="flex flex-wrap items-center justify-between gap-4 sm:justify-end">
-                  <div className="flex items-center gap-1.5">
+                  <div className="grid w-full grid-cols-7 gap-0.5 sm:flex sm:w-auto sm:items-center sm:gap-1.5">
                     {last7Days.map((iso) => {
                       const key = `${h.id}:${iso}`;
                       const active = logKeySet.has(key);
@@ -339,14 +339,14 @@ export function HabitsOrchardView({
         <div className="space-y-5">
           <div className="youmi-surface overflow-hidden rounded-3xl">
             {/* Illustrated Pastel Gouache Orchard Meadow Banner */}
-            <div className="relative h-44 w-full overflow-hidden sm:h-52">
+            <div className="relative flex min-h-[196px] w-full flex-col justify-end overflow-hidden sm:min-h-[220px]">
               <img
                 src="/src/assets/images/storybook_orchard_meadow_1798052436241.jpg"
                 alt={t('Pastel gouache storybook orchard meadow', 'مرج بستان مرسوم بأسلوب الغواش الباستيل')}
-                className="h-full w-full object-cover"
+                className="absolute inset-0 h-full w-full object-cover"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-[#283329]/78 via-[#283329]/28 to-transparent" />
-              <div className="absolute inset-x-0 bottom-0 flex flex-col justify-between gap-2 p-6 text-white sm:flex-row sm:items-end sm:px-8">
+              <div className="relative z-10 flex flex-col justify-between gap-2 p-5 text-white sm:flex-row sm:items-end sm:p-6 sm:px-8">
                 <div>
                   <h2 className="text-xl font-bold drop-shadow-xs sm:text-2xl">
                     {t('Your growing orchard', 'بستانك المتنامي')}
@@ -476,7 +476,7 @@ export function HabitsOrchardView({
                     }`}
                   >
                     <FlowerIcon type={f.type} color={selected ? color : f.defaultColor} bloomed size={34} />
-                    <span className="mt-1 truncate text-[10px] font-medium text-[var(--text-secondary)]">
+                    <span className="mt-1 w-full truncate text-[10px] font-medium text-[var(--text-secondary)]">
                       {flLabel ? (mode === 'ar' ? flLabel.ar : flLabel.en.split(' ')[0]) : f.label.split(' ')[0]}
                     </span>
                   </button>
@@ -505,7 +505,7 @@ export function HabitsOrchardView({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                 {t('Frequency', 'التكرار')}

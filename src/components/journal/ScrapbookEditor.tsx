@@ -704,7 +704,7 @@ export function ScrapbookEditor({
           {/* Hardcover Book */}
           <div
             style={{backgroundColor: coverMeta.bg}}
-            className="relative aspect-[3/4] w-full overflow-hidden rounded-l-[10px] rounded-r-[22px] shadow-[14px_18px_38px_-14px_rgba(65,50,82,0.42),4px_4px_0_#EFE7DC,8px_8px_0_#E3D9CD]"
+            className="relative aspect-[3/4] w-full overflow-hidden rounded-s-[10px] rounded-e-[22px] shadow-[14px_18px_38px_-14px_rgba(65,50,82,0.42),4px_4px_0_#EFE7DC,8px_8px_0_#E3D9CD]"
           >
             {coverMeta.image && (
               <img
@@ -715,9 +715,9 @@ export function ScrapbookEditor({
             )}
             {/* Spine shading */}
             <div
-              className="pointer-events-none absolute inset-y-0 left-0 w-7"
+              className="pointer-events-none absolute inset-y-0 start-0 w-7"
               style={{
-                background: `linear-gradient(to right, ${coverMeta.spine}, rgba(81,68,95,0.22) 70%, transparent)`,
+                background: `linear-gradient(to ${isRtl ? 'left' : 'right'}, ${coverMeta.spine}, rgba(81,68,95,0.22) 70%, transparent)`,
               }}
             />
             {/* Cream stitched frame overlay */}
@@ -741,7 +741,7 @@ export function ScrapbookEditor({
 
             {/* Bottom ribbon bookmark peeking out */}
             <div
-              className="absolute bottom-0 left-14 h-9 w-5 rounded-t-[2px] shadow-sm"
+              className="absolute bottom-0 start-14 h-9 w-5 rounded-t-[2px] shadow-sm"
               style={{
                 backgroundColor: notebook.ribbonColor || coverMeta.defaultRibbon,
                 clipPath: 'polygon(0 0, 100% 0, 100% 100%, 50% 76%, 0 100%)',
@@ -829,6 +829,7 @@ export function ScrapbookEditor({
           <button
             type="button"
             onClick={() => setTocOpen(true)}
+            aria-label={t('Pages', 'الصفحات')}
             className="flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-tint-lavender)] tabular-nums"
           >
             <LayoutGrid className="h-3.5 w-3.5" />
@@ -837,6 +838,7 @@ export function ScrapbookEditor({
           <button
             type="button"
             onClick={() => void handleNewPage()}
+            aria-label={t('New page', 'صفحة جديدة')}
             className="flex h-9 items-center gap-1.5 rounded-xl bg-[var(--accent-lavender)] px-3 text-xs font-semibold text-white hover:opacity-92"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -1201,7 +1203,7 @@ export function ScrapbookEditor({
             })}
           </div>
 
-          <div className="mt-4 max-h-[540px] space-y-4 overflow-y-auto pr-1 no-scrollbar">
+          <div className="mt-4 max-h-[540px] space-y-4 overflow-y-auto pe-1 no-scrollbar">
             {/* WRITE TAB */}
             {toolTab === 'write' && (
               <div className="space-y-4">

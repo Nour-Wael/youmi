@@ -115,7 +115,7 @@ export function FinanceView({
         <div className="space-y-5 lg:col-span-7">
           <form onSubmit={(e) => void handleSubmit(e)} className="youmi-surface space-y-3 rounded-3xl p-5">
             <h2 className="text-base font-semibold text-[var(--text-primary)]">{t('Record transaction', 'تسجيل معاملة')}</h2>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
               <select
                 value={type}
                 onChange={(e) => setType(e.target.value as 'expense' | 'income')}
@@ -131,7 +131,7 @@ export function FinanceView({
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder={t('Description', 'الوصف')}
                 required
-                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-soft)] px-3.5 py-2 text-sm sm:col-span-2"
+                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-soft)] px-3.5 py-2 text-sm sm:col-span-2 lg:col-span-2"
               />
               <input
                 type="number"
@@ -144,7 +144,7 @@ export function FinanceView({
                 className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-soft)] px-3 py-2 text-sm tabular-nums"
               />
             </div>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
               <select
                 value={category}
                 disabled={type === 'income'}

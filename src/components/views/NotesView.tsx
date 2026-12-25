@@ -193,7 +193,7 @@ export function NotesView({notes, onCreateNote, onUpdateNote, onDeleteNote}: Not
                         >
                           {item.done && <Check className="h-3 w-3" strokeWidth={3} />}
                         </button>
-                        <span dir="auto" className={`text-sm ${item.done ? 'text-[var(--text-muted)] line-through' : 'text-[var(--text-primary)]'}`}>
+                        <span dir="auto" className={`min-w-0 flex-1 break-words text-sm ${item.done ? 'text-[var(--text-muted)] line-through' : 'text-[var(--text-primary)]'}`}>
                           {item.text}
                         </span>
                       </div>

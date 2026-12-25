@@ -22,6 +22,7 @@ interface SignInScreenProps {
   onClearError: () => void;
   isDark: boolean;
   onToggleTheme: () => void;
+  onClose?: () => void;
 }
 
 export function SignInScreen({
@@ -37,6 +38,7 @@ export function SignInScreen({
   onClearError,
   isDark,
   onToggleTheme,
+  onClose,
 }: SignInScreenProps) {
   const {t, bi} = useLanguage();
   const [mode, setMode] = useState<AuthMode>(initialResetToken ? 'reset' : 'login');
@@ -148,6 +150,17 @@ export function SignInScreen({
         />
         <div className="absolute inset-0 bg-gradient-to-b from-[#2F253A]/22 via-[#2F253A]/30 to-[#2F253A]/56" />
       </div>
+
+      {/* Optional back/close button when opened from Settings */}
+      {onClose && (
+        <button
+          type="button"
+          onClick={onClose}
+          className="absolute top-5 start-5 z-20 inline-flex h-11 items-center gap-2 rounded-2xl border border-white/25 bg-white/15 px-4 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/25"
+        >
+          {t('Back to YOUMI', 'العودة إلى يومي')}
+        </button>
+      )}
 
       {/* Subtle theme switch */}
       <button

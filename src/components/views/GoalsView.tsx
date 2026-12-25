@@ -172,14 +172,14 @@ export function GoalsView({
               const overallPct = allMs > 0 ? Math.round((doneAll / allMs) * 100) : 0;
               return (
                 <div className="relative overflow-hidden rounded-3xl border border-[var(--border-subtle)] shadow-[var(--shadow-card)]">
-                  <div className="relative h-40 w-full sm:h-48">
+                  <div className="relative flex min-h-[176px] w-full flex-col justify-end sm:min-h-[200px]">
                     <img
                       src="/src/assets/images/storybook_goals_path_1798052437200.jpg"
                       alt={t('Winding path through pastel hills', 'طريق متعرج بين التلال')}
-                      className="h-full w-full object-cover"
+                      className="absolute inset-0 h-full w-full object-cover"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-[#30243D]/78 via-[#30243D]/26 to-transparent" />
-                    <div className="absolute inset-x-0 bottom-0 flex flex-col justify-between gap-3 p-5 text-white sm:flex-row sm:items-end sm:p-7">
+                    <div className="relative z-10 flex flex-col justify-between gap-3 p-5 text-white sm:flex-row sm:items-end sm:p-7">
                       <div>
                         <p className="text-xs font-medium text-white/85 tabular-nums">
                           {mode === 'ar'
@@ -401,7 +401,7 @@ export function GoalsView({
             required
             className="w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-soft)] px-4 py-2.5 text-sm text-[var(--text-primary)]"
           />
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
@@ -469,7 +469,7 @@ export function GoalsView({
             placeholder={t('Short affirmation or visual intention', 'عبارة ملهمة أو نية قصيرة')}
             className="w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-soft)] px-4 py-2.5 text-sm text-[var(--text-primary)]"
           />
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <select
               value={vCategory}
               onChange={(e) => setVCategory(e.target.value)}

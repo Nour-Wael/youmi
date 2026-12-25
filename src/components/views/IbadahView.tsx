@@ -178,14 +178,19 @@ export function IbadahView({
     setTimesError(null);
     try {
       const qs = new URLSearchParams({date: selectedDate});
-      if (override?.lat && override?.lng) {
-        qs.set('lat', override.lat);
-        qs.set('lng', override.lng);
-      } else if (override?.city && override?.country) {
-        qs.set('city', override.city);
-        qs.set('country', override.country);
+      const lat = (override?.lat ?? settings.latitude).trim();
+      const lng = (override?.lng ?? settings.longitude).trim();
+      const city = (override?.city ?? settings.city).trim();
+      const country = (override?.country ?? settings.country).trim();
+      const method = override?.method ?? settings.calculationMethod;
+      if (lat && lng) {
+        qs.set('lat', lat);
+        qs.set('lng', lng);
+      } else if (city && country) {
+        qs.set('city', city);
+        qs.set('country', country);
       }
-      if (override?.method !== undefined) qs.set('method', String(override.method));
+      if (method !== undefined) qs.set('method', String(method));
 
       const res = await authFetch(`/api/ibadah/prayer-times?${qs.toString()}`);
       const body = await res.json().catch(() => ({}));
@@ -194,11 +199,15 @@ export function IbadahView({
       }
       setPrayerTimes(body.prayerTimes as PrayerTimesResponse);
     } catch (err) {
-      setTimesError(err instanceof Error ? err.message : 'Unable to fetch live prayer times.');
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setTimesError('Live prayer times require an internet connection.');
+      } else {
+        setTimesError(err instanceof Error ? err.message : 'Unable to fetch live prayer times.');
+      }
     } finally {
       setLoadingTimes(false);
     }
-  }, [selectedDate, settings.city, settings.country, settings.latitude, settings.longitude]);
+  }, [selectedDate, settings.calculationMethod, settings.city, settings.country, settings.latitude, settings.longitude]);
 
   useEffect(() => {
     if ((settings.city && settings.country) || (settings.latitude && settings.longitude)) {
@@ -378,11 +387,11 @@ export function IbadahView({
     <div className="animate-fade-rise space-y-6">
       {/* Pastel Gouache Storybook Courtyard Header */}
       <div className="relative overflow-hidden rounded-[28px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[0_18px_40px_-24px_rgba(81,68,95,0.25)]">
-        <div className="relative h-48 w-full sm:h-56">
+        <div className="relative flex min-h-[196px] w-full flex-col justify-end sm:min-h-[224px]">
           <img
             src={IBADAH_BANNER}
             alt={t('Peaceful sunlit courtyard illustration', 'رسم هادئ لفناء مشمس')}
-            className="h-full w-full object-cover object-center"
+            className="absolute inset-0 h-full w-full object-cover object-center"
           />
           <div
             className="pointer-events-none absolute inset-0"
@@ -391,7 +400,7 @@ export function IbadahView({
                 'linear-gradient(to top, rgba(35,28,48,0.68) 0%, rgba(35,28,48,0.22) 55%, rgba(35,28,48,0.08) 100%)',
             }}
           />
-          <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-end justify-between gap-3 p-5 sm:p-7">
+          <div className="relative z-10 flex flex-wrap items-end justify-between gap-3 p-5 sm:p-7">
             <div>
               <h1 className="text-[26px] leading-[1.38] font-bold text-white drop-shadow-xs sm:text-[32px]">
                 {t('My Ibadah', 'عباداتي')}
@@ -1386,7 +1395,7 @@ export function IbadahView({
                 value={habitName}
                 onChange={(e) => setHabitName(e.target.value)}
                 placeholder={t('e.g. Witr Prayer, Charity, Evening Dhikr', 'مثال: صلاة الوتر، صدقة، أذكار المساء')}
-                className="min-w-[200px] flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-soft)] px-3.5 py-2 text-xs outline-none focus:border-[var(--accent-lavender)]"
+                className="w-full min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-soft)] px-3.5 py-2 text-xs outline-none focus:border-[var(--accent-lavender)] sm:min-w-[200px] sm:flex-1"
               />
               <select
                 value={habitFlower}

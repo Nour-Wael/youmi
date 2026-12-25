@@ -22,7 +22,7 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'YOUMI',
+          name: 'YOUMI | يومي',
           short_name: 'YOUMI',
           description:
             'Your day, your way. Organize schedules, habits, hydration, journaling, goals, and wellness in a serene personal planner.',
@@ -56,6 +56,7 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//, /^\/auth\//],

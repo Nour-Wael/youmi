@@ -219,7 +219,7 @@ export function TodayView({
                 )}
               </div>
 
-              <div className="flex items-center gap-0.5 overflow-x-auto rounded-2xl bg-black/22 p-1 backdrop-blur-md no-scrollbar">
+              <div className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-2xl bg-black/22 p-1 backdrop-blur-md no-scrollbar">
                 {SCENE_ORDER.map((sceneKey) => (
                   <button
                     key={sceneKey}
@@ -496,7 +496,7 @@ export function TodayView({
                     'أضيفي أولوية لطيفة أو موعدًا عندما تكونين مستعدة.',
                   )}
                 </p>
-                <div className="mt-4 flex items-center gap-2.5">
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
                   <button
                     type="button"
                     onClick={onOpenAddTask}
@@ -524,7 +524,7 @@ export function TodayView({
                         key={`ev-${ev.id}`}
                         className="group flex items-start gap-3.5 py-3.5 first:pt-1 last:pb-1"
                       >
-                        <div className="w-16 shrink-0 pt-0.5 text-end text-xs font-semibold text-[var(--text-muted)] tabular-nums">
+                        <div className="w-[4.5rem] shrink-0 pt-0.5 text-end text-xs font-semibold text-[var(--text-muted)] tabular-nums">
                           {formatTime(ev.startTime)}
                         </div>
                         <div className={`flex flex-1 items-start justify-between gap-3 rounded-2xl px-4 py-3 ${cat.bg}`}>
@@ -565,7 +565,7 @@ export function TodayView({
                       key={`t-${task.id}`}
                       className="group flex items-start gap-3.5 py-3 first:pt-1 last:pb-1"
                     >
-                      <div className="w-16 shrink-0 pt-2 text-end text-xs text-[var(--text-muted)] tabular-nums">
+                      <div className="w-[4.5rem] shrink-0 pt-2 text-end text-xs text-[var(--text-muted)] tabular-nums">
                         {task.time ? formatTime(task.time) : t('Anytime', 'أي وقت')}
                       </div>
                       <div className="flex flex-1 items-start gap-3 rounded-2xl px-2 py-1.5 transition-colors hover:bg-[var(--bg-surface-soft)]">

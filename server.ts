@@ -119,7 +119,11 @@ app.use((req: Request, res: Response, next) => {
 // Scoped JSON body size limits: tight default, larger only for image-carrying routes
 const defaultJsonParser = express.json({limit: '256kb'});
 const mediaJsonParser = express.json({limit: '6mb'});
+const syncJsonParser = express.json({limit: '10mb'});
 app.use((req: Request, res: Response, next) => {
+  if (req.path === '/api/sync/import') {
+    return syncJsonParser(req, res, next);
+  }
   const isMediaRoute =
     req.path.startsWith('/api/journal') ||
     req.path.startsWith('/api/vision') ||
@@ -194,6 +198,98 @@ app.get('/api/health', (_req: Request, res: Response) => {
 
 // Authentication & Google OAuth routes (mounted before auth gate and SPA catch-all)
 app.use(authRouter);
+
+// Public read-only live Aladhan prayer times proxy for guest-first mode (zero DB user data accessed)
+app.get('/api/ibadah/prayer-times', expensiveReadLimiter, async (req: Request, res: Response) => {
+  try {
+    const rawDate = typeof req.query.date === 'string' && DATE_RE.test(req.query.date)
+      ? req.query.date
+      : new Date().toISOString().slice(0, 10);
+    const [yy, mm, dd] = rawDate.split('-');
+    const aladhanDate = `${dd}-${mm}-${yy}`;
+
+    const methodParam = req.query.method !== undefined ? Number(req.query.method) : 5;
+    const method = Number.isInteger(methodParam) && methodParam >= 0 && methodParam <= 23 ? methodParam : 5;
+
+    const latRaw = (typeof req.query.lat === 'string' ? req.query.lat.trim() : '').slice(0, 24);
+    const lngRaw = (typeof req.query.lng === 'string' ? req.query.lng.trim() : '').slice(0, 24);
+    const cityRaw = (typeof req.query.city === 'string' ? req.query.city.trim() : '').slice(0, 80);
+    const countryRaw = (typeof req.query.country === 'string' ? req.query.country.trim() : '').slice(0, 80);
+
+    let apiUrl = '';
+    let locationLabel = '';
+    const latNum = Number(latRaw);
+    const lngNum = Number(lngRaw);
+    const validCoords =
+      latRaw !== '' &&
+      lngRaw !== '' &&
+      Number.isFinite(latNum) &&
+      Number.isFinite(lngNum) &&
+      latNum >= -90 &&
+      latNum <= 90 &&
+      lngNum >= -180 &&
+      lngNum <= 180;
+
+    if (validCoords) {
+      apiUrl = `https://api.aladhan.com/v1/timings/${aladhanDate}?latitude=${encodeURIComponent(String(latNum))}&longitude=${encodeURIComponent(String(lngNum))}&method=${method}`;
+      locationLabel = cityRaw && countryRaw ? `${cityRaw}, ${countryRaw}` : `${latNum.toFixed(2)}, ${lngNum.toFixed(2)}`;
+    } else if (cityRaw && countryRaw) {
+      apiUrl = `https://api.aladhan.com/v1/timingsByCity/${aladhanDate}?city=${encodeURIComponent(cityRaw)}&country=${encodeURIComponent(countryRaw)}&method=${method}`;
+      locationLabel = `${cityRaw}, ${countryRaw}`;
+    } else {
+      res.status(400).json({error: 'Please set your city and country (or use your current location) to load live prayer times.'});
+      return;
+    }
+
+    const upstream = await fetch(apiUrl, {signal: AbortSignal.timeout(8000)});
+    if (!upstream.ok) {
+      res.status(502).json({error: 'Could not reach the prayer times service right now.'});
+      return;
+    }
+    const payload = await upstream.json() as {
+      code?: number;
+      data?: {
+        timings?: Record<string, string>;
+        date?: {
+          readable?: string;
+          hijri?: {day?: string; month?: {en?: string; ar?: string}; year?: string};
+        };
+        meta?: {timezone?: string; method?: {name?: string}};
+      };
+    };
+
+    const timings = payload.data?.timings;
+    if (!timings || !timings.Fajr || !timings.Dhuhr || !timings.Asr || !timings.Maghrib || !timings.Isha) {
+      res.status(502).json({error: 'Prayer times could not be determined for that location.'});
+      return;
+    }
+
+    const cleanTime = (val?: string) => (val ? val.split(' ')[0] : '');
+    const hijri = payload.data?.date?.hijri;
+    const hijriDate = hijri ? `${hijri.day ?? ''} ${hijri.month?.en ?? ''} ${hijri.year ?? ''}`.trim() : '';
+
+    res.json({
+      prayerTimes: {
+        date: rawDate,
+        readableDate: payload.data?.date?.readable ?? rawDate,
+        hijriDate,
+        timezone: payload.data?.meta?.timezone ?? '',
+        methodName: payload.data?.meta?.method?.name ?? '',
+        locationLabel,
+        timings: {
+          fajr: cleanTime(timings.Fajr),
+          sunrise: cleanTime(timings.Sunrise),
+          dhuhr: cleanTime(timings.Dhuhr),
+          asr: cleanTime(timings.Asr),
+          maghrib: cleanTime(timings.Maghrib),
+          isha: cleanTime(timings.Isha),
+        },
+      },
+    });
+  } catch (error) {
+    sendError(res, error, 'Could not fetch prayer times.');
+  }
+});
 
 // All planner routes require a verified server-side session cookie, CSRF Origin check, and rate limiting
 app.use('/api', requireAuth, requireSameOriginForMutation, apiGeneralLimiter);
@@ -1788,100 +1884,7 @@ app.patch('/api/ibadah/settings', async (req: AuthRequest, res: Response) => {
   }
 });
 
-// Live Aladhan API proxy (never hardcodes prayer times)
-app.get('/api/ibadah/prayer-times', expensiveReadLimiter, async (req: AuthRequest, res: Response) => {
-  try {
-    const user = await resolveUser(req);
-    const saved = await ensureIbadahSettings(user.id);
-
-    const rawDate = typeof req.query.date === 'string' && DATE_RE.test(req.query.date)
-      ? req.query.date
-      : new Date().toISOString().slice(0, 10);
-    const [yy, mm, dd] = rawDate.split('-');
-    const aladhanDate = `${dd}-${mm}-${yy}`;
-
-    const methodParam = req.query.method !== undefined ? Number(req.query.method) : saved.calculationMethod;
-    const method = Number.isInteger(methodParam) && methodParam >= 0 && methodParam <= 23 ? methodParam : 5;
-
-    const latRaw = (typeof req.query.lat === 'string' ? req.query.lat.trim() : saved.latitude.trim()).slice(0, 24);
-    const lngRaw = (typeof req.query.lng === 'string' ? req.query.lng.trim() : saved.longitude.trim()).slice(0, 24);
-    const cityRaw = (typeof req.query.city === 'string' ? req.query.city.trim() : saved.city.trim()).slice(0, 80);
-    const countryRaw = (typeof req.query.country === 'string' ? req.query.country.trim() : saved.country.trim()).slice(0, 80);
-
-    let apiUrl = '';
-    let locationLabel = '';
-    const latNum = Number(latRaw);
-    const lngNum = Number(lngRaw);
-    const validCoords =
-      latRaw !== '' &&
-      lngRaw !== '' &&
-      Number.isFinite(latNum) &&
-      Number.isFinite(lngNum) &&
-      latNum >= -90 &&
-      latNum <= 90 &&
-      lngNum >= -180 &&
-      lngNum <= 180;
-
-    if (validCoords) {
-      apiUrl = `https://api.aladhan.com/v1/timings/${aladhanDate}?latitude=${encodeURIComponent(String(latNum))}&longitude=${encodeURIComponent(String(lngNum))}&method=${method}`;
-      locationLabel = cityRaw && countryRaw ? `${cityRaw}, ${countryRaw}` : `${latNum.toFixed(2)}, ${lngNum.toFixed(2)}`;
-    } else if (cityRaw && countryRaw) {
-      apiUrl = `https://api.aladhan.com/v1/timingsByCity/${aladhanDate}?city=${encodeURIComponent(cityRaw)}&country=${encodeURIComponent(countryRaw)}&method=${method}`;
-      locationLabel = `${cityRaw}, ${countryRaw}`;
-    } else {
-      res.status(400).json({error: 'Please set your city and country (or use your current location) to load live prayer times.'});
-      return;
-    }
-
-    const upstream = await fetch(apiUrl, {signal: AbortSignal.timeout(8000)});
-    if (!upstream.ok) {
-      res.status(502).json({error: 'Could not reach the prayer times service right now.'});
-      return;
-    }
-    const payload = await upstream.json() as {
-      code?: number;
-      data?: {
-        timings?: Record<string, string>;
-        date?: {
-          readable?: string;
-          hijri?: {day?: string; month?: {en?: string; ar?: string}; year?: string};
-        };
-        meta?: {timezone?: string; method?: {name?: string}};
-      };
-    };
-
-    const timings = payload.data?.timings;
-    if (!timings || !timings.Fajr || !timings.Dhuhr || !timings.Asr || !timings.Maghrib || !timings.Isha) {
-      res.status(502).json({error: 'Prayer times could not be determined for that location.'});
-      return;
-    }
-
-    const cleanTime = (val?: string) => (val ? val.split(' ')[0] : '');
-    const hijri = payload.data?.date?.hijri;
-    const hijriDate = hijri ? `${hijri.day ?? ''} ${hijri.month?.en ?? ''} ${hijri.year ?? ''}`.trim() : '';
-
-    res.json({
-      prayerTimes: {
-        date: rawDate,
-        readableDate: payload.data?.date?.readable ?? rawDate,
-        hijriDate,
-        timezone: payload.data?.meta?.timezone ?? '',
-        methodName: payload.data?.meta?.method?.name ?? '',
-        locationLabel,
-        timings: {
-          fajr: cleanTime(timings.Fajr),
-          sunrise: cleanTime(timings.Sunrise),
-          dhuhr: cleanTime(timings.Dhuhr),
-          asr: cleanTime(timings.Asr),
-          maghrib: cleanTime(timings.Maghrib),
-          isha: cleanTime(timings.Isha),
-        },
-      },
-    });
-  } catch (error) {
-    sendError(res, error, 'Could not fetch prayer times.');
-  }
-});
+// Live prayer times endpoint is mounted publicly above requireAuth for guest-first mode.
 
 app.put('/api/ibadah/prayers', async (req: AuthRequest, res: Response) => {
   try {
@@ -2113,6 +2116,674 @@ app.post('/api/data/seed', destructiveActionLimiter, async (req: AuthRequest, re
     res.json({ok: true});
   } catch (error) {
     sendError(res, error, 'Could not load starter sample data.');
+  }
+});
+
+// Safe, additive, idempotent cloud migration import from local-first guest profiles.
+// Ownership is ALWAYS taken exclusively from the verified session (`req.user.id`), never from request body.
+const syncImportSchema = z.object({
+  preferences: z.object({
+    greetingName: z.string().trim().max(40).optional(),
+    themeMode: z.enum(['morning', 'night', 'auto']).optional(),
+    timeOverride: z.enum(['auto', 'dawn', 'morning', 'afternoon', 'sunset', 'night']).optional(),
+    waterGoalMl: z.number().int().min(500).max(6000).optional(),
+    glassSizeMl: z.number().int().min(100).max(1000).optional(),
+    atmosphereLabel: z.string().trim().max(80).optional(),
+    languageMode: z.enum(['ar', 'en', 'mixed']).optional(),
+  }).optional(),
+  ibadahSettings: z.object({
+    city: z.string().trim().max(80).optional(),
+    country: z.string().trim().max(80).optional(),
+    latitude: z.string().trim().max(32).optional(),
+    longitude: z.string().trim().max(32).optional(),
+    calculationMethod: z.number().int().min(0).max(23).optional(),
+    dailyQuranGoalPages: z.number().int().min(1).max(100).optional(),
+    dailyQuranGoalMinutes: z.number().int().min(5).max(300).optional(),
+    reminderEnabled: z.boolean().optional(),
+    reminderMinutesBefore: z.number().int().min(0).max(60).optional(),
+  }).optional(),
+  tasks: z.array(z.object({
+    id: z.number().int().optional(),
+    title: z.string().trim().min(1).max(160),
+    date: z.string().regex(DATE_RE),
+    time: z.string().max(16).default(''),
+    durationMinutes: z.number().int().min(5).max(600).default(30),
+    priority: z.enum(['low', 'medium', 'high']).default('medium'),
+    category: z.string().trim().max(40).default('Personal'),
+    notes: z.string().max(1000).default(''),
+    completed: z.boolean().default(false),
+  })).max(500).default([]),
+  events: z.array(z.object({
+    id: z.number().int().optional(),
+    title: z.string().trim().min(1).max(160),
+    date: z.string().regex(DATE_RE),
+    startTime: z.string().max(16).default('09:00'),
+    durationMinutes: z.number().int().min(10).max(720).default(60),
+    category: z.string().trim().max(40).default('Personal'),
+    description: z.string().max(1000).default(''),
+  })).max(500).default([]),
+  waterLogs: z.array(z.object({
+    date: z.string().regex(DATE_RE),
+    amountMl: z.number().int().min(0).max(8000),
+    glasses: z.number().int().min(0).max(40),
+  })).max(366).default([]),
+  habits: z.array(z.object({
+    id: z.number().int().optional(),
+    name: z.string().trim().min(1).max(100),
+    flowerType: z.string().trim().max(40).default('cherry'),
+    color: safeColorSchema(32).default('#F1C5D0'),
+    frequency: z.enum(['daily', 'weekdays', 'weekends', 'weekly']).default('daily'),
+    reminderTime: z.string().max(16).default(''),
+    description: z.string().max(400).default(''),
+    category: z.enum(['general', 'ibadah']).default('general'),
+  })).max(100).default([]),
+  habitLogs: z.array(z.object({
+    habitId: z.number().int(),
+    date: z.string().regex(DATE_RE),
+  })).max(3000).default([]),
+  journalEntries: z.array(z.object({
+    date: z.string().regex(DATE_RE),
+    title: z.string().trim().min(1).max(160),
+    mood: z.string().trim().max(32).default('calm'),
+    prompt: z.string().max(300).default(''),
+    content: z.string().max(20000).default(''),
+    gratitude: z.array(z.string().max(240)).max(20).default([]),
+    photoUrl: safeImageSrcSchema(2600000).default(''),
+  })).max(300).default([]),
+  journalNotebooks: z.array(z.object({
+    id: z.number().int().optional(),
+    title: z.string().trim().min(1).max(100),
+    description: z.string().max(400).default(''),
+    coverStyle: z.enum(['daily', 'memories', 'study', 'travel', 'ideas', 'gratitude']).default('daily'),
+    coverColor: safeColorSchema(32).default('#F8F1E7'),
+    ribbonColor: safeColorSchema(32).default('#F1C5D0'),
+  })).max(50).default([]),
+  journalPages: z.array(z.object({
+    notebookId: z.number().int(),
+    pageOrder: z.number().int().min(0).max(500).default(0),
+    title: z.string().trim().min(1).max(140),
+    date: z.string().regex(DATE_RE),
+    mood: z.string().trim().max(32).default('calm'),
+    paperStyle: z.enum(['blank', 'lined', 'dotted', 'grid']).default('lined'),
+    paperTint: z.enum(['cream', 'ivory', 'blush', 'lavender', 'sage', 'peach', 'night']).default('cream'),
+    borderStyle: z.enum(['none', 'double', 'dashed', 'botanical', 'stitch']).default('none'),
+    templateId: z.string().trim().max(40).default('blank'),
+    elements: z.array(scrapbookElementSchema).max(120).default([]),
+  })).max(400).default([]),
+  goals: z.array(z.object({
+    id: z.number().int().optional(),
+    title: z.string().trim().min(1).max(160),
+    category: z.string().trim().max(40).default('Personal'),
+    targetDate: z.string().max(16).default(''),
+    description: z.string().max(1000).default(''),
+    color: safeColorSchema(32).default('#B8CEB2'),
+  })).max(100).default([]),
+  milestones: z.array(z.object({
+    goalId: z.number().int(),
+    title: z.string().trim().min(1).max(200),
+    completed: z.boolean().default(false),
+  })).max(500).default([]),
+  visionItems: z.array(z.object({
+    title: z.string().trim().min(1).max(120),
+    caption: z.string().max(400).default(''),
+    category: z.string().trim().max(40).default('Wellness'),
+    imageUrl: safeImageSrcSchema(2600000).default(''),
+    surfaceTone: z.enum(['lavender', 'blush', 'sage', 'cream']).default('cream'),
+  })).max(100).default([]),
+  wellnessLogs: z.array(z.object({
+    date: z.string().regex(DATE_RE),
+    energy: z.number().int().min(1).max(5),
+    stress: z.number().int().min(1).max(5),
+    calm: z.number().int().min(1).max(5),
+    selfCare: z.array(z.string().max(80)).max(20).default([]),
+    reflection: z.string().max(1000).default(''),
+  })).max(366).default([]),
+  sleepLogs: z.array(z.object({
+    date: z.string().regex(DATE_RE),
+    bedtime: z.string().max(16).default('22:30'),
+    wakeTime: z.string().max(16).default('06:30'),
+    durationMinutes: z.number().int().min(0).max(1440),
+    quality: z.number().int().min(1).max(5),
+    notes: z.string().max(600).default(''),
+  })).max(366).default([]),
+  workouts: z.array(z.object({
+    date: z.string().regex(DATE_RE),
+    title: z.string().trim().min(1).max(120),
+    type: z.string().trim().max(40).default('Walking'),
+    durationMinutes: z.number().int().min(1).max(600),
+    intensity: z.enum(['gentle', 'moderate', 'vigorous']).default('gentle'),
+    notes: z.string().max(600).default(''),
+    completed: z.boolean().default(true),
+  })).max(366).default([]),
+  meals: z.array(z.object({
+    date: z.string().regex(DATE_RE),
+    slot: z.string().trim().max(32).default('Breakfast'),
+    name: z.string().trim().min(1).max(180),
+    calories: z.number().int().min(0).max(6000).default(0),
+    notes: z.string().max(400).default(''),
+  })).max(500).default([]),
+  groceryItems: z.array(z.object({
+    name: z.string().trim().min(1).max(140),
+    category: z.string().trim().max(40).default('Pantry'),
+    checked: z.boolean().default(false),
+  })).max(300).default([]),
+  transactions: z.array(z.object({
+    date: z.string().regex(DATE_RE),
+    title: z.string().trim().min(1).max(160),
+    amountCents: z.number().int().min(0).max(100_000_000),
+    type: z.enum(['income', 'expense']),
+    category: z.string().trim().max(40).default('General'),
+    notes: z.string().max(400).default(''),
+  })).max(500).default([]),
+  budgets: z.array(z.object({
+    category: z.string().trim().min(1).max(40),
+    limitCents: z.number().int().min(0).max(100_000_000),
+  })).max(50).default([]),
+  notes: z.array(z.object({
+    title: z.string().trim().min(1).max(140),
+    folder: z.string().trim().max(40).default('Personal'),
+    kind: z.enum(['note', 'list']).default('note'),
+    content: z.string().max(15000).default(''),
+    checklist: z.array(z.object({id: z.string().max(60), text: z.string().max(240), done: z.boolean()})).max(100).default([]),
+    pinned: z.boolean().default(false),
+  })).max(300).default([]),
+  focusSessions: z.array(z.object({
+    date: z.string().regex(DATE_RE),
+    minutes: z.number().int().min(1).max(300),
+    label: z.string().trim().max(120).default('Focus session'),
+  })).max(500).default([]),
+  prayerLogs: z.array(z.object({
+    date: z.string().regex(DATE_RE),
+    prayerKey: z.enum(['fajr', 'dhuhr', 'asr', 'maghrib', 'isha']),
+    completed: z.boolean(),
+    onTime: z.boolean().default(true),
+  })).max(1000).default([]),
+  quranReadings: z.array(z.object({
+    date: z.string().regex(DATE_RE),
+    surahNumber: z.number().int().min(1).max(114),
+    surahName: z.string().trim().max(80),
+    ayahFrom: z.number().int().min(1).max(300),
+    ayahTo: z.number().int().min(1).max(300),
+    juz: z.number().int().min(1).max(30).default(1),
+    pageFrom: z.number().int().min(1).max(604).default(1),
+    pageTo: z.number().int().min(1).max(604).default(1),
+    pagesRead: z.number().int().min(0).max(604),
+    minutes: z.number().int().min(0).max(600),
+    reflection: z.string().max(600).default(''),
+  })).max(500).default([]),
+  quranBookmarks: z.array(z.object({
+    surahNumber: z.number().int().min(1).max(114),
+    surahName: z.string().trim().max(80),
+    ayah: z.number().int().min(1).max(300),
+    juz: z.number().int().min(1).max(30).default(1),
+    page: z.number().int().min(0).max(604).default(1),
+    note: z.string().max(400).default(''),
+  })).max(100).default([]),
+  adhkarLogs: z.array(z.object({
+    date: z.string().regex(DATE_RE),
+    category: z.enum(['morning', 'evening', 'after_prayer', 'sleep', 'daily_dua']),
+    dhikrId: z.string().trim().min(1).max(80),
+    count: z.number().int().min(0).max(1000),
+    completed: z.boolean(),
+  })).max(1000).default([]),
+  adhkarFavorites: z.array(z.string().trim().min(1).max(80)).max(200).default([]),
+  personalDuas: z.array(z.object({
+    title: z.string().trim().min(1).max(140),
+    category: z.string().trim().max(40).default('Personal'),
+    arabicText: z.string().max(2000).default(''),
+    translation: z.string().max(2000).default(''),
+    isFavorite: z.boolean().default(false),
+  })).max(200).default([]),
+  ibadahReflections: z.array(z.object({
+    date: z.string().regex(DATE_RE),
+    content: z.string().max(4000).default(''),
+  })).max(366).default([]),
+});
+
+app.post('/api/sync/import', destructiveActionLimiter, async (req: AuthRequest, res: Response) => {
+  try {
+    const user = await resolveUser(req);
+    const body = syncImportSchema.parse(req.body);
+    const userId = user.id;
+
+    const importedCounts: Record<string, number> = {};
+    const bump = (key: string, n = 1) => {
+      importedCounts[key] = (importedCounts[key] ?? 0) + n;
+    };
+
+    const serverCounts = await db.transaction(async (tx) => {
+      await ensurePreferences(userId, user.displayName.split(' ')[0] || 'Friend');
+      await ensureIbadahSettings(userId);
+
+      if (body.preferences) {
+        await tx
+          .update(preferences)
+          .set({...body.preferences, hasSeeded: true, updatedAt: new Date()})
+          .where(eq(preferences.userId, userId));
+      } else {
+        await tx
+          .update(preferences)
+          .set({hasSeeded: true, updatedAt: new Date()})
+          .where(eq(preferences.userId, userId));
+      }
+
+      if (body.ibadahSettings) {
+        await tx
+          .update(ibadahSettings)
+          .set({...body.ibadahSettings, updatedAt: new Date()})
+          .where(eq(ibadahSettings.userId, userId));
+      }
+
+      // Tasks (dedupe by date + title + time)
+      const existingTasks = await tx.select({date: tasks.date, title: tasks.title, time: tasks.time}).from(tasks).where(eq(tasks.userId, userId));
+      const taskKeys = new Set(existingTasks.map((r) => `${r.date}|${r.title.toLowerCase()}|${r.time}`));
+      for (const item of body.tasks) {
+        const key = `${item.date}|${item.title.toLowerCase()}|${item.time}`;
+        if (taskKeys.has(key)) continue;
+        taskKeys.add(key);
+        await tx.insert(tasks).values({
+          userId,
+          title: item.title,
+          date: item.date,
+          time: item.time,
+          durationMinutes: item.durationMinutes,
+          priority: item.priority,
+          category: item.category,
+          notes: item.notes,
+          completed: item.completed,
+        });
+        bump('tasks');
+      }
+
+      // Events (dedupe by date + title + startTime)
+      const existingEvents = await tx.select({date: events.date, title: events.title, startTime: events.startTime}).from(events).where(eq(events.userId, userId));
+      const eventKeys = new Set(existingEvents.map((r) => `${r.date}|${r.title.toLowerCase()}|${r.startTime}`));
+      for (const item of body.events) {
+        const key = `${item.date}|${item.title.toLowerCase()}|${item.startTime}`;
+        if (eventKeys.has(key)) continue;
+        eventKeys.add(key);
+        await tx.insert(events).values({
+          userId,
+          title: item.title,
+          date: item.date,
+          startTime: item.startTime,
+          durationMinutes: item.durationMinutes,
+          category: item.category,
+          description: item.description,
+        });
+        bump('events');
+      }
+
+      // Water logs (upsert max amount per date)
+      const existingWater = await tx.select().from(waterLogs).where(eq(waterLogs.userId, userId));
+      const waterByDate = new Map(existingWater.map((r) => [r.date, r]));
+      for (const item of body.waterLogs) {
+        const prev = waterByDate.get(item.date);
+        if (prev) {
+          if (item.amountMl > prev.amountMl) {
+            await tx.update(waterLogs).set({amountMl: item.amountMl, glasses: item.glasses}).where(and(eq(waterLogs.id, prev.id), eq(waterLogs.userId, userId)));
+          }
+          continue;
+        }
+        await tx.insert(waterLogs).values({userId, date: item.date, amountMl: item.amountMl, glasses: item.glasses});
+        bump('waterLogs');
+      }
+
+      // Habits + habit logs (map local habitId -> server habitId)
+      const existingHabits = await tx.select().from(habits).where(eq(habits.userId, userId));
+      const habitByName = new Map(existingHabits.map((h) => [h.name.toLowerCase(), h.id]));
+      const habitIdMap = new Map<number, number>();
+      for (const item of body.habits) {
+        const normName = item.name.toLowerCase();
+        const existingId = habitByName.get(normName);
+        if (existingId) {
+          if (item.id !== undefined) habitIdMap.set(item.id, existingId);
+          continue;
+        }
+        const [inserted] = await tx.insert(habits).values({
+          userId,
+          name: item.name,
+          flowerType: item.flowerType,
+          color: item.color,
+          frequency: item.frequency,
+          reminderTime: item.reminderTime,
+          description: item.description,
+          category: item.category,
+        }).returning({id: habits.id});
+        habitByName.set(normName, inserted.id);
+        if (item.id !== undefined) habitIdMap.set(item.id, inserted.id);
+        bump('habits');
+      }
+
+      const existingHabitLogs = await tx.select({habitId: habitLogs.habitId, date: habitLogs.date}).from(habitLogs).where(eq(habitLogs.userId, userId));
+      const hLogKeys = new Set(existingHabitLogs.map((l) => `${l.habitId}|${l.date}`));
+      for (const log of body.habitLogs) {
+        const serverHabitId = habitIdMap.get(log.habitId);
+        if (!serverHabitId) continue;
+        const key = `${serverHabitId}|${log.date}`;
+        if (hLogKeys.has(key)) continue;
+        hLogKeys.add(key);
+        await tx.insert(habitLogs).values({userId, habitId: serverHabitId, date: log.date}).onConflictDoNothing();
+        bump('habitLogs');
+      }
+
+      // Journal entries (dedupe by date + title)
+      const existingEntries = await tx.select({date: journalEntries.date, title: journalEntries.title}).from(journalEntries).where(eq(journalEntries.userId, userId));
+      const entryKeys = new Set(existingEntries.map((r) => `${r.date}|${r.title.toLowerCase()}`));
+      for (const item of body.journalEntries) {
+        const key = `${item.date}|${item.title.toLowerCase()}`;
+        if (entryKeys.has(key)) continue;
+        entryKeys.add(key);
+        await tx.insert(journalEntries).values({
+          userId,
+          date: item.date,
+          title: item.title,
+          mood: item.mood,
+          prompt: item.prompt,
+          content: item.content,
+          gratitude: JSON.stringify(item.gratitude),
+          photoUrl: item.photoUrl,
+        });
+        bump('journalEntries');
+      }
+
+      // Journal notebooks + pages (map local notebookId -> server notebookId)
+      const existingNbs = await tx.select().from(journalNotebooks).where(eq(journalNotebooks.userId, userId));
+      const nbByTitle = new Map(existingNbs.map((n) => [n.title.toLowerCase(), n.id]));
+      const nbIdMap = new Map<number, number>();
+      for (const nb of body.journalNotebooks) {
+        const normTitle = nb.title.toLowerCase();
+        const existingId = nbByTitle.get(normTitle);
+        if (existingId) {
+          if (nb.id !== undefined) nbIdMap.set(nb.id, existingId);
+          continue;
+        }
+        const [inserted] = await tx.insert(journalNotebooks).values({
+          userId,
+          title: nb.title,
+          description: nb.description,
+          coverStyle: nb.coverStyle,
+          coverColor: nb.coverColor,
+          ribbonColor: nb.ribbonColor,
+        }).returning({id: journalNotebooks.id});
+        nbByTitle.set(normTitle, inserted.id);
+        if (nb.id !== undefined) nbIdMap.set(nb.id, inserted.id);
+        bump('journalNotebooks');
+      }
+
+      const existingPages = await tx.select({notebookId: journalPages.notebookId, title: journalPages.title, date: journalPages.date}).from(journalPages).where(eq(journalPages.userId, userId));
+      const pageKeys = new Set(existingPages.map((p) => `${p.notebookId}|${p.date}|${p.title.toLowerCase()}`));
+      for (const pg of body.journalPages) {
+        const serverNbId = nbIdMap.get(pg.notebookId);
+        if (!serverNbId) continue;
+        const key = `${serverNbId}|${pg.date}|${pg.title.toLowerCase()}`;
+        if (pageKeys.has(key)) continue;
+        pageKeys.add(key);
+        await tx.insert(journalPages).values({
+          userId,
+          notebookId: serverNbId,
+          pageOrder: pg.pageOrder,
+          title: pg.title,
+          date: pg.date,
+          mood: pg.mood,
+          paperStyle: pg.paperStyle,
+          paperTint: pg.paperTint,
+          borderStyle: pg.borderStyle,
+          templateId: pg.templateId,
+          elementsJson: JSON.stringify(pg.elements),
+        });
+        bump('journalPages');
+      }
+
+      // Goals + milestones
+      const existingGoals = await tx.select().from(goals).where(eq(goals.userId, userId));
+      const goalByTitle = new Map(existingGoals.map((g) => [g.title.toLowerCase(), g.id]));
+      const goalIdMap = new Map<number, number>();
+      for (const g of body.goals) {
+        const normTitle = g.title.toLowerCase();
+        const existingId = goalByTitle.get(normTitle);
+        if (existingId) {
+          if (g.id !== undefined) goalIdMap.set(g.id, existingId);
+          continue;
+        }
+        const [inserted] = await tx.insert(goals).values({
+          userId,
+          title: g.title,
+          category: g.category,
+          targetDate: g.targetDate,
+          description: g.description,
+          color: g.color,
+        }).returning({id: goals.id});
+        goalByTitle.set(normTitle, inserted.id);
+        if (g.id !== undefined) goalIdMap.set(g.id, inserted.id);
+        bump('goals');
+      }
+
+      const existingMilestones = await tx.select({goalId: milestones.goalId, title: milestones.title}).from(milestones).where(eq(milestones.userId, userId));
+      const msKeys = new Set(existingMilestones.map((m) => `${m.goalId}|${m.title.toLowerCase()}`));
+      for (const ms of body.milestones) {
+        const serverGoalId = goalIdMap.get(ms.goalId);
+        if (!serverGoalId) continue;
+        const key = `${serverGoalId}|${ms.title.toLowerCase()}`;
+        if (msKeys.has(key)) continue;
+        msKeys.add(key);
+        await tx.insert(milestones).values({userId, goalId: serverGoalId, title: ms.title, completed: ms.completed});
+        bump('milestones');
+      }
+
+      // Vision items
+      const existingVision = await tx.select({title: visionItems.title}).from(visionItems).where(eq(visionItems.userId, userId));
+      const visionKeys = new Set(existingVision.map((v) => v.title.toLowerCase()));
+      for (const item of body.visionItems) {
+        const key = item.title.toLowerCase();
+        if (visionKeys.has(key)) continue;
+        visionKeys.add(key);
+        await tx.insert(visionItems).values({userId, ...item});
+        bump('visionItems');
+      }
+
+      // Wellness logs (one per date)
+      const existingWellness = await tx.select({date: wellnessLogs.date}).from(wellnessLogs).where(eq(wellnessLogs.userId, userId));
+      const wellnessDates = new Set(existingWellness.map((w) => w.date));
+      for (const item of body.wellnessLogs) {
+        if (wellnessDates.has(item.date)) continue;
+        wellnessDates.add(item.date);
+        await tx.insert(wellnessLogs).values({
+          userId,
+          date: item.date,
+          energy: item.energy,
+          stress: item.stress,
+          calm: item.calm,
+          selfCareJson: JSON.stringify(item.selfCare),
+          reflection: item.reflection,
+        });
+        bump('wellnessLogs');
+      }
+
+      // Sleep logs (dedupe by date + bedtime)
+      const existingSleep = await tx.select({date: sleepLogs.date, bedtime: sleepLogs.bedtime}).from(sleepLogs).where(eq(sleepLogs.userId, userId));
+      const sleepKeys = new Set(existingSleep.map((s) => `${s.date}|${s.bedtime}`));
+      for (const item of body.sleepLogs) {
+        const key = `${item.date}|${item.bedtime}`;
+        if (sleepKeys.has(key)) continue;
+        sleepKeys.add(key);
+        await tx.insert(sleepLogs).values({userId, ...item});
+        bump('sleepLogs');
+      }
+
+      // Workouts
+      const existingWorkouts = await tx.select({date: workouts.date, title: workouts.title}).from(workouts).where(eq(workouts.userId, userId));
+      const workoutKeys = new Set(existingWorkouts.map((w) => `${w.date}|${w.title.toLowerCase()}`));
+      for (const item of body.workouts) {
+        const key = `${item.date}|${item.title.toLowerCase()}`;
+        if (workoutKeys.has(key)) continue;
+        workoutKeys.add(key);
+        await tx.insert(workouts).values({userId, ...item});
+        bump('workouts');
+      }
+
+      // Meals
+      const existingMeals = await tx.select({date: meals.date, slot: meals.slot, name: meals.name}).from(meals).where(eq(meals.userId, userId));
+      const mealKeys = new Set(existingMeals.map((m) => `${m.date}|${m.slot}|${m.name.toLowerCase()}`));
+      for (const item of body.meals) {
+        const key = `${item.date}|${item.slot}|${item.name.toLowerCase()}`;
+        if (mealKeys.has(key)) continue;
+        mealKeys.add(key);
+        await tx.insert(meals).values({userId, ...item});
+        bump('meals');
+      }
+
+      // Grocery items
+      const existingGrocery = await tx.select({name: groceryItems.name}).from(groceryItems).where(eq(groceryItems.userId, userId));
+      const groceryKeys = new Set(existingGrocery.map((g) => g.name.toLowerCase()));
+      for (const item of body.groceryItems) {
+        const key = item.name.toLowerCase();
+        if (groceryKeys.has(key)) continue;
+        groceryKeys.add(key);
+        await tx.insert(groceryItems).values({userId, ...item});
+        bump('groceryItems');
+      }
+
+      // Transactions
+      const existingTx = await tx.select({date: transactions.date, title: transactions.title, amountCents: transactions.amountCents}).from(transactions).where(eq(transactions.userId, userId));
+      const txKeys = new Set(existingTx.map((t) => `${t.date}|${t.title.toLowerCase()}|${t.amountCents}`));
+      for (const item of body.transactions) {
+        const key = `${item.date}|${item.title.toLowerCase()}|${item.amountCents}`;
+        if (txKeys.has(key)) continue;
+        txKeys.add(key);
+        await tx.insert(transactions).values({userId, ...item});
+        bump('transactions');
+      }
+
+      // Budgets
+      const existingBudgets = await tx.select({category: budgets.category}).from(budgets).where(eq(budgets.userId, userId));
+      const budgetCats = new Set(existingBudgets.map((b) => b.category.toLowerCase()));
+      for (const item of body.budgets) {
+        const key = item.category.toLowerCase();
+        if (budgetCats.has(key)) continue;
+        budgetCats.add(key);
+        await tx.insert(budgets).values({userId, ...item}).onConflictDoNothing();
+        bump('budgets');
+      }
+
+      // Notes
+      const existingNotes = await tx.select({title: notes.title, folder: notes.folder}).from(notes).where(eq(notes.userId, userId));
+      const noteKeys = new Set(existingNotes.map((n) => `${n.folder.toLowerCase()}|${n.title.toLowerCase()}`));
+      for (const item of body.notes) {
+        const key = `${item.folder.toLowerCase()}|${item.title.toLowerCase()}`;
+        if (noteKeys.has(key)) continue;
+        noteKeys.add(key);
+        await tx.insert(notes).values({
+          userId,
+          title: item.title,
+          folder: item.folder,
+          kind: item.kind,
+          content: item.content,
+          checklistJson: JSON.stringify(item.checklist),
+          pinned: item.pinned,
+        });
+        bump('notes');
+      }
+
+      // Focus sessions
+      const existingFocus = await tx.select({date: focusSessions.date, minutes: focusSessions.minutes, label: focusSessions.label}).from(focusSessions).where(eq(focusSessions.userId, userId));
+      const focusKeys = new Set(existingFocus.map((f) => `${f.date}|${f.minutes}|${f.label.toLowerCase()}`));
+      for (const item of body.focusSessions) {
+        const key = `${item.date}|${item.minutes}|${item.label.toLowerCase()}`;
+        if (focusKeys.has(key)) continue;
+        focusKeys.add(key);
+        await tx.insert(focusSessions).values({userId, ...item});
+        bump('focusSessions');
+      }
+
+      // Ibadah prayer logs
+      const existingPrayers = await tx.select({date: prayerLogs.date, prayerKey: prayerLogs.prayerKey}).from(prayerLogs).where(eq(prayerLogs.userId, userId));
+      const prayerKeys = new Set(existingPrayers.map((p) => `${p.date}|${p.prayerKey}`));
+      for (const item of body.prayerLogs) {
+        const key = `${item.date}|${item.prayerKey}`;
+        if (prayerKeys.has(key)) continue;
+        prayerKeys.add(key);
+        await tx.insert(prayerLogs).values({userId, ...item}).onConflictDoNothing();
+        bump('prayerLogs');
+      }
+
+      // Quran readings
+      const existingReadings = await tx.select({date: quranReadings.date, surahNumber: quranReadings.surahNumber, ayahFrom: quranReadings.ayahFrom, ayahTo: quranReadings.ayahTo}).from(quranReadings).where(eq(quranReadings.userId, userId));
+      const readingKeys = new Set(existingReadings.map((r) => `${r.date}|${r.surahNumber}|${r.ayahFrom}|${r.ayahTo}`));
+      for (const item of body.quranReadings) {
+        const key = `${item.date}|${item.surahNumber}|${item.ayahFrom}|${item.ayahTo}`;
+        if (readingKeys.has(key)) continue;
+        readingKeys.add(key);
+        await tx.insert(quranReadings).values({userId, ...item});
+        bump('quranReadings');
+      }
+
+      // Quran bookmarks
+      const existingBookmarks = await tx.select({surahNumber: quranBookmarks.surahNumber, ayah: quranBookmarks.ayah, note: quranBookmarks.note}).from(quranBookmarks).where(eq(quranBookmarks.userId, userId));
+      const bmKeys = new Set(existingBookmarks.map((b) => `${b.surahNumber}|${b.ayah}|${b.note.toLowerCase()}`));
+      for (const item of body.quranBookmarks) {
+        const key = `${item.surahNumber}|${item.ayah}|${item.note.toLowerCase()}`;
+        if (bmKeys.has(key)) continue;
+        bmKeys.add(key);
+        await tx.insert(quranBookmarks).values({userId, ...item});
+        bump('quranBookmarks');
+      }
+
+      // Adhkar logs
+      const existingAdhkar = await tx.select({date: adhkarLogs.date, dhikrId: adhkarLogs.dhikrId}).from(adhkarLogs).where(eq(adhkarLogs.userId, userId));
+      const adhkarKeys = new Set(existingAdhkar.map((a) => `${a.date}|${a.dhikrId}`));
+      for (const item of body.adhkarLogs) {
+        const key = `${item.date}|${item.dhikrId}`;
+        if (adhkarKeys.has(key)) continue;
+        adhkarKeys.add(key);
+        await tx.insert(adhkarLogs).values({userId, ...item}).onConflictDoNothing();
+        bump('adhkarLogs');
+      }
+
+      // Adhkar favorites
+      const existingFavs = await tx.select({dhikrId: adhkarFavorites.dhikrId}).from(adhkarFavorites).where(eq(adhkarFavorites.userId, userId));
+      const favSet = new Set(existingFavs.map((f) => f.dhikrId));
+      for (const dhikrId of body.adhkarFavorites) {
+        if (favSet.has(dhikrId)) continue;
+        favSet.add(dhikrId);
+        await tx.insert(adhkarFavorites).values({userId, dhikrId}).onConflictDoNothing();
+        bump('adhkarFavorites');
+      }
+
+      // Personal duas
+      const existingDuas = await tx.select({title: personalDuas.title}).from(personalDuas).where(eq(personalDuas.userId, userId));
+      const duaKeys = new Set(existingDuas.map((d) => d.title.toLowerCase()));
+      for (const item of body.personalDuas) {
+        const key = item.title.toLowerCase();
+        if (duaKeys.has(key)) continue;
+        duaKeys.add(key);
+        await tx.insert(personalDuas).values({userId, ...item});
+        bump('personalDuas');
+      }
+
+      // Ibadah reflections
+      const existingRefs = await tx.select({date: ibadahReflections.date}).from(ibadahReflections).where(eq(ibadahReflections.userId, userId));
+      const refDates = new Set(existingRefs.map((r) => r.date));
+      for (const item of body.ibadahReflections) {
+        if (refDates.has(item.date)) continue;
+        refDates.add(item.date);
+        await tx.insert(ibadahReflections).values({userId, ...item}).onConflictDoNothing();
+        bump('ibadahReflections');
+      }
+
+      return {
+        tasks: taskKeys.size,
+        events: eventKeys.size,
+        habits: habitByName.size,
+        journalNotebooks: nbByTitle.size,
+        journalPages: pageKeys.size,
+        goals: goalByTitle.size,
+      };
+    });
+
+    res.json({ok: true, verified: true, importedCounts, serverCounts});
+  } catch (error) {
+    sendError(res, error, 'Could not complete cloud backup. Your local data is still safe.');
   }
 });
 

@@ -1,27 +1,61 @@
-import {LogOut, Moon, RefreshCw, Sun, Trash2} from 'lucide-react';
+import {Moon, RefreshCw, Sun, Trash2} from 'lucide-react';
 import {useState, type FormEvent} from 'react';
+import type {AuthUser} from '../../lib/auth-client.ts';
 import {LanguageSwitcher, useLanguage} from '../../lib/i18n.tsx';
+import type {SyncStateRecord} from '../../lib/localDb.ts';
+import type {PublicLocalProfile} from '../../lib/localRepository.ts';
 import {SCENE_MODE_LABELS} from '../../lib/translations.ts';
-import type {Preferences, ThemeMode, TimeOfDay, UserProfile} from '../../types/planner.ts';
+import type {Preferences, ThemeMode, TimeOfDay} from '../../types/planner.ts';
 import {PWAInstallButton} from '../PWAWidgets.tsx';
+import {CloudAccountSection} from '../settings/CloudAccountSection.tsx';
+import {ProfilesSection} from '../settings/ProfilesSection.tsx';
 import {Modal} from '../ui/Modal.tsx';
 
 interface SettingsViewProps {
-  user: UserProfile;
+  profiles: PublicLocalProfile[];
+  activeProfile: PublicLocalProfile;
+  cloudUser: AuthUser | null;
+  syncState: SyncStateRecord | null;
   preferences: Preferences;
   onUpdatePreferences: (patch: Partial<Preferences>) => Promise<void>;
+  onSwitchProfile: (profileId: string) => Promise<void>;
+  onCreateProfile: (options: {
+    displayName: string;
+    avatarColor: string;
+    seedStarter: boolean;
+    pin?: string;
+  }) => Promise<void>;
+  onRenameProfile: (profileId: string, displayName: string, avatarColor: string) => Promise<void>;
+  onSetProfilePin: (profileId: string, pin: string) => Promise<void>;
+  onRemoveProfilePin: (profileId: string, currentPin: string) => Promise<void>;
+  onDeleteProfile: (profileId: string) => Promise<void>;
+  onOpenAuthModal: () => void;
+  onSyncNow: () => Promise<void>;
+  onRestoreFromCloud: () => Promise<void>;
+  onCloudSignOut: () => Promise<void>;
   onClearAllData: () => Promise<void>;
   onRestoreSampleData: () => Promise<void>;
-  onSignOut: () => Promise<void>;
 }
 
 export function SettingsView({
-  user,
+  profiles,
+  activeProfile,
+  cloudUser,
+  syncState,
   preferences,
   onUpdatePreferences,
+  onSwitchProfile,
+  onCreateProfile,
+  onRenameProfile,
+  onSetProfilePin,
+  onRemoveProfilePin,
+  onDeleteProfile,
+  onOpenAuthModal,
+  onSyncNow,
+  onRestoreFromCloud,
+  onCloudSignOut,
   onClearAllData,
   onRestoreSampleData,
-  onSignOut,
 }: SettingsViewProps) {
   const {t, bi} = useLanguage();
   const [greetingName, setGreetingName] = useState(preferences.greetingName);
@@ -55,14 +89,14 @@ export function SettingsView({
         </h1>
         <p className="mt-1 text-[14px] leading-relaxed text-[var(--text-secondary)] sm:text-[15px]">
           {t(
-            'Tailor YOUMI’s look, language, daily rhythms, and account preferences.',
-            'خصّص مظهر يومي واللغة وإيقاعك اليومي وتفضيلات الحساب.',
+            'Tailor YOUMI’s look, language, local profiles, and optional cloud backup.',
+            'خصّص مظهر يومي واللغة والملفات المحلية والنسخ الاحتياطي الاختياري.',
           )}
         </p>
       </div>
 
       {/* Language Mode */}
-      <section className="youmi-surface flex flex-wrap items-center justify-between gap-4 rounded-3xl p-6">
+      <section className="youmi-surface flex flex-wrap items-center justify-between gap-4 rounded-3xl p-5 sm:p-6">
         <div>
           <h2 className="text-[18px] leading-snug font-semibold text-[var(--text-primary)]">
             {t('Language Experience', 'لغة التطبيق')}
@@ -80,37 +114,31 @@ export function SettingsView({
         />
       </section>
 
-      {/* Account Card */}
-      <section className="youmi-surface flex flex-wrap items-center justify-between gap-4 rounded-3xl p-6">
-        <div className="flex items-center gap-4 min-w-0">
-          {user.photoUrl ? (
-            <img
-              src={user.photoUrl}
-              alt={user.displayName}
-              referrerPolicy="no-referrer"
-              className="h-14 w-14 rounded-2xl object-cover"
-            />
-          ) : (
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--bg-tint-lavender)] text-xl font-bold text-[var(--text-primary)]">
-              {(user.displayName[0] ?? 'Y').toUpperCase()}
-            </div>
-          )}
-          <div className="min-w-0">
-            <h2 className="truncate text-base font-bold text-[var(--text-primary)]">{user.displayName}</h2>
-            <p className="truncate text-sm text-[var(--text-muted)]">{user.email}</p>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => void onSignOut()}
-          className="flex items-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-soft)] px-4 py-2 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-tint-blush)]"
-        >
-          <LogOut className="h-4 w-4" /> {t('Sign out', 'تسجيل الخروج')}
-        </button>
-      </section>
+      {/* Local Profiles (Guest-First & Isolated) */}
+      <ProfilesSection
+        profiles={profiles}
+        activeProfile={activeProfile}
+        onSwitchProfile={onSwitchProfile}
+        onCreateProfile={onCreateProfile}
+        onRenameProfile={onRenameProfile}
+        onSetPin={onSetProfilePin}
+        onRemovePin={onRemoveProfilePin}
+        onDeleteProfile={onDeleteProfile}
+      />
+
+      {/* Optional Cloud Account & Safe Sync */}
+      <CloudAccountSection
+        activeProfile={activeProfile}
+        cloudUser={cloudUser}
+        syncState={syncState}
+        onOpenAuthModal={onOpenAuthModal}
+        onSyncNow={onSyncNow}
+        onRestoreFromCloud={onRestoreFromCloud}
+        onCloudSignOut={onCloudSignOut}
+      />
 
       {/* Theme & Hero Atmosphere */}
-      <section className="youmi-surface space-y-5 rounded-3xl p-6">
+      <section className="youmi-surface space-y-5 rounded-3xl p-5 sm:p-6">
         <div>
           <h2 className="text-[18px] leading-snug font-semibold text-[var(--text-primary)]">
             {t('Theme mode', 'مظهر التطبيق')}
@@ -178,7 +206,7 @@ export function SettingsView({
       </section>
 
       {/* Personalization Form */}
-      <form onSubmit={(e) => void handleSave(e)} className="youmi-surface space-y-4 rounded-3xl p-6">
+      <form onSubmit={(e) => void handleSave(e)} className="youmi-surface space-y-4 rounded-3xl p-5 sm:p-6">
         <h2 className="text-[18px] leading-snug font-semibold text-[var(--text-primary)]">
           {t('Daily personalization', 'التخصيص اليومي')}
         </h2>
@@ -251,7 +279,7 @@ export function SettingsView({
       </form>
 
       {/* Install & Fonts */}
-      <section className="youmi-surface space-y-4 rounded-3xl p-6">
+      <section className="youmi-surface space-y-4 rounded-3xl p-5 sm:p-6">
         <h2 className="text-[18px] leading-snug font-semibold text-[var(--text-primary)]">
           {t('App & Typography', 'التطبيق والخطوط')}
         </h2>
@@ -267,7 +295,7 @@ export function SettingsView({
       </section>
 
       {/* Starter Data Controls */}
-      <section className="youmi-surface space-y-4 rounded-3xl p-6">
+      <section className="youmi-surface space-y-4 rounded-3xl p-5 sm:p-6">
         <h2 className="text-[18px] leading-snug font-semibold text-[var(--text-primary)]">
           {t('Starter & planner data', 'البيانات والأمثلة')}
         </h2>

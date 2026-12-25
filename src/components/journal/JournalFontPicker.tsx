@@ -125,7 +125,7 @@ export function JournalFontPicker({
           </div>
 
           {/* Font Cards with Live Dual Previews */}
-          <div className="max-h-52 space-y-1.5 overflow-y-auto pr-0.5 no-scrollbar">
+          <div className="max-h-52 space-y-1.5 overflow-y-auto pe-0.5 no-scrollbar">
             {visibleFonts.map((font) => {
               const active = currentFontKey === font.key;
               return (
@@ -133,7 +133,7 @@ export function JournalFontPicker({
                   key={font.key}
                   type="button"
                   onClick={() => onUpdateElement({fontFamily: font.key}, true)}
-                  className={`w-full cursor-pointer rounded-xl border px-2.5 py-2 text-left transition-all ${
+                  className={`w-full cursor-pointer rounded-xl border px-2.5 py-2 text-start transition-all ${
                     active
                       ? 'border-[var(--accent-lavender)] bg-[var(--bg-tint-lavender)]/75 shadow-xs'
                       : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent-lavender)]/50'
@@ -187,7 +187,7 @@ export function JournalFontPicker({
                 onChange={(e) => onUpdateElement({fontSize: Number(e.target.value)})}
                 className="flex-1 accent-[var(--accent-lavender)]"
               />
-              <span className="w-8 text-right text-[11px] text-[var(--text-muted)]">
+              <span className="w-8 text-end text-[11px] text-[var(--text-muted)] tabular-nums">
                 {Math.round(selectedElement.fontSize ?? 14)}
               </span>
             </div>
@@ -203,7 +203,7 @@ export function JournalFontPicker({
                 onChange={(e) => onUpdateElement({lineHeight: Number(e.target.value)})}
                 className="flex-1 accent-[var(--accent-lavender)]"
               />
-              <span className="w-8 text-right text-[11px] text-[var(--text-muted)]">
+              <span className="w-8 text-end text-[11px] text-[var(--text-muted)] tabular-nums">
                 {(selectedElement.lineHeight ?? 1.5).toFixed(2)}
               </span>
             </div>
@@ -219,7 +219,7 @@ export function JournalFontPicker({
                 onChange={(e) => onUpdateElement({letterSpacing: Number(e.target.value)})}
                 className="flex-1 accent-[var(--accent-lavender)]"
               />
-              <span className="w-8 text-right text-[11px] text-[var(--text-muted)]">
+              <span className="w-8 text-end text-[11px] text-[var(--text-muted)] tabular-nums">
                 {(selectedElement.letterSpacing ?? 0).toFixed(1)}
               </span>
             </div>

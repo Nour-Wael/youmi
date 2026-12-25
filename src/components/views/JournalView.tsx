@@ -88,6 +88,8 @@ export function JournalView({
   const [templateId, setTemplateId] = useState('daily');
   const [savingNb, setSavingNb] = useState(false);
   const [seedingStarters, setSeedingStarters] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{notebook: JournalNotebook; pageCount: number} | null>(null);
+  const [deletingNb, setDeletingNb] = useState(false);
 
   const openCreateModal = () => {
     setEditingNotebook(null);
@@ -218,7 +220,7 @@ export function JournalView({
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           {entries.length > 0 && (
             <button
               type="button"
@@ -241,7 +243,7 @@ export function JournalView({
       {/* Search & Filter Strip */}
       {notebooks.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative flex-1 min-w-[220px] max-w-md">
+          <div className="relative w-full min-w-0 flex-1 sm:min-w-[220px] max-w-md">
             <Search className="pointer-events-none absolute top-1/2 start-3.5 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
             <input
               type="search"
@@ -253,7 +255,7 @@ export function JournalView({
             />
           </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+          <div className="flex max-w-full items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
             {(['all', 'daily', 'memories', 'study', 'travel', 'ideas', 'gratitude'] as const).map((style) => (
               <button
                 key={style}
@@ -361,7 +363,7 @@ export function JournalView({
                       setActiveNotebookId(nb.id);
                     }}
                     style={{backgroundColor: cover.bg}}
-                    className="relative aspect-[3/4] w-full overflow-hidden rounded-l-[8px] rounded-r-[18px] text-left shadow-[10px_14px_26px_-14px_rgba(65,50,82,0.42),3px_3px_0_#EFE7DC,6px_6px_0_#E3D9CD] transition-transform duration-300 group-hover:-translate-y-1.5"
+                    className="relative aspect-[3/4] w-full overflow-hidden rounded-s-[8px] rounded-e-[18px] text-start shadow-[10px_14px_26px_-14px_rgba(65,50,82,0.42),3px_3px_0_#EFE7DC,6px_6px_0_#E3D9CD] transition-transform duration-300 group-hover:-translate-y-1.5"
                     aria-label={t(`Open ${nb.title}`, `فتح ${nb.title}`)}
                   >
                     {cover.image && (
@@ -373,9 +375,9 @@ export function JournalView({
                     )}
                     {/* Spine crease */}
                     <div
-                      className="pointer-events-none absolute inset-y-0 left-0 w-6"
+                      className="pointer-events-none absolute inset-y-0 start-0 w-6"
                       style={{
-                        background: `linear-gradient(to right, ${cover.spine}, rgba(81,68,95,0.22) 72%, transparent)`,
+                        background: `linear-gradient(to ${mode === 'ar' ? 'left' : 'right'}, ${cover.spine}, rgba(81,68,95,0.22) 72%, transparent)`,
                       }}
                     />
                     <div className="pointer-events-none absolute inset-4 rounded-xl border border-white/50" />
@@ -392,7 +394,7 @@ export function JournalView({
 
                     {/* Ribbon bookmark */}
                     <div
-                      className="absolute bottom-0 left-9 h-7 w-4 shadow-xs"
+                      className="absolute bottom-0 start-9 h-7 w-4 shadow-xs"
                       style={{
                         backgroundColor: nb.ribbonColor || cover.defaultRibbon,
                         clipPath: 'polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%)',
@@ -425,15 +427,7 @@ export function JournalView({
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          const msg =
-                            mode === 'ar'
-                              ? `هل تريدين حذف "${nb.title}" وجميع صفحاته (${formatNumber(pageCount)})؟`
-                              : `Delete "${nb.title}" and all ${pageCount} of its pages?`;
-                          if (window.confirm(msg)) {
-                            void onDeleteNotebook(nb.id);
-                          }
-                        }}
+                        onClick={() => setDeleteTarget({notebook: nb, pageCount})}
                         className="flex h-7 w-7 items-center justify-center rounded-lg text-[#C45F7A] hover:bg-[#FAE7EC]"
                         title={t('Delete notebook', 'حذف الدفتر')}
                         aria-label={`${t('Delete', 'حذف')} ${nb.title}`}
@@ -450,7 +444,7 @@ export function JournalView({
             <button
               type="button"
               onClick={openCreateModal}
-              className="flex aspect-[3/4] w-full flex-col items-center justify-center rounded-l-[8px] rounded-r-[18px] border-2 border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)]/55 px-6 text-center text-[var(--text-muted)] transition-colors hover:border-[var(--accent-lavender)] hover:text-[var(--text-primary)]"
+              className="flex aspect-[3/4] w-full flex-col items-center justify-center rounded-s-[8px] rounded-e-[18px] border-2 border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)]/55 px-6 text-center text-[var(--text-muted)] transition-colors hover:border-[var(--accent-lavender)] hover:text-[var(--text-primary)]"
             >
               <Plus className="h-7 w-7" />
               <span className={`${mode === 'en' ? 'font-hand text-2xl' : 'font-arabic text-xl'} mt-2 text-[var(--text-primary)]`}>
@@ -522,7 +516,7 @@ export function JournalView({
                     >
                       {c.image && <img src={c.image} alt={translateLookup(COVER_STYLE_LABELS, key, mode)} className="h-full w-full object-cover" />}
                     </div>
-                    <span className="truncate py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                    <span className="w-full truncate py-0.5 text-center text-[10px] font-medium text-[var(--text-secondary)]">
                       {translateLookup(COVER_STYLE_LABELS, key, mode)}
                     </span>
                   </button>
@@ -634,6 +628,50 @@ export function JournalView({
               )}
             </div>
           ))}
+        </div>
+      </Modal>
+
+      {/* In-app Delete Notebook Confirmation Modal */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => {
+          if (!deletingNb) setDeleteTarget(null);
+        }}
+        title={t('Delete notebook?', 'حذف الدفتر؟')}
+        subtitle={
+          deleteTarget
+            ? mode === 'ar'
+              ? `سيتم حذف "${deleteTarget.notebook.title}" وجميع صفحاته (${formatNumber(deleteTarget.pageCount)}) نهائيًا من هذا الجهاز.`
+              : `This permanently deletes "${deleteTarget.notebook.title}" and all ${deleteTarget.pageCount} of its pages from this device.`
+            : undefined
+        }
+      >
+        <div className="flex justify-end gap-2.5 pt-2">
+          <button
+            type="button"
+            disabled={deletingNb}
+            onClick={() => setDeleteTarget(null)}
+            className="rounded-2xl border border-[var(--border-subtle)] px-4 py-2 text-sm font-medium text-[var(--text-secondary)]"
+          >
+            {t('Cancel', 'إلغاء')}
+          </button>
+          <button
+            type="button"
+            disabled={deletingNb}
+            onClick={async () => {
+              if (!deleteTarget) return;
+              setDeletingNb(true);
+              try {
+                await onDeleteNotebook(deleteTarget.notebook.id);
+                setDeleteTarget(null);
+              } finally {
+                setDeletingNb(false);
+              }
+            }}
+            className="rounded-2xl bg-[#B35D72] px-5 py-2 text-sm font-semibold text-white hover:opacity-92 disabled:opacity-55"
+          >
+            {deletingNb ? t('Deleting...', 'جاري الحذف...') : t('Delete notebook', 'حذف الدفتر')}
+          </button>
         </div>
       </Modal>
     </div>

@@ -126,8 +126,8 @@ export function CalendarView({
 
       {/* Period Navigation */}
       <div className="youmi-surface rounded-3xl p-4 sm:p-6">
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
             <h2 className="text-lg font-bold text-[var(--text-primary)]">
               {viewMode === 'day'
                 ? formatLongDate(selectedDate)
@@ -182,7 +182,7 @@ export function CalendarView({
                     key={iso}
                     type="button"
                     onClick={() => onSelectDate(iso)}
-                    className={`flex min-h-[70px] flex-col items-start rounded-2xl border p-1.5 text-start transition-colors sm:min-h-[88px] sm:p-2 ${
+                    className={`flex min-h-[54px] flex-col items-start rounded-xl border p-1 text-start transition-colors sm:min-h-[88px] sm:rounded-2xl sm:p-2 ${
                       isSelected
                         ? 'border-[var(--accent-lavender)] bg-[var(--bg-tint-lavender)]/60'
                         : 'border-[var(--border-subtle)] bg-[var(--bg-surface-soft)]/30 hover:bg-[var(--bg-surface-soft)]'

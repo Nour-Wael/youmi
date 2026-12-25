@@ -140,7 +140,7 @@ export function FocusModal({open, onClose, onCompleteSession, totalTodayMinutes}
           />
         </div>
 
-        <div className="mt-6 flex w-full items-center gap-2.5">
+        <div className="mt-6 flex w-full flex-wrap items-center gap-2.5 sm:flex-nowrap">
           <button
             type="button"
             onClick={handleReset}
@@ -152,16 +152,16 @@ export function FocusModal({open, onClose, onCompleteSession, totalTodayMinutes}
           <button
             type="button"
             onClick={() => setRunning((rState) => !rState)}
-            className="flex h-11 flex-1 items-center justify-center gap-2 rounded-2xl bg-[var(--accent-lavender)] px-5 text-sm font-semibold text-white transition-opacity hover:opacity-92"
+            className="flex h-11 min-w-[140px] flex-1 items-center justify-center gap-2 rounded-2xl bg-[var(--accent-lavender)] px-4 text-sm font-semibold text-white transition-opacity hover:opacity-92"
           >
-            {running ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-            <span>{running ? t('Pause', 'إيقاف مؤقت') : t('Start timer', 'بدء المؤقت')}</span>
+            {running ? <Pause className="h-4 w-4 shrink-0" /> : <Play className="h-4 w-4 shrink-0" />}
+            <span className="truncate">{running ? t('Pause', 'إيقاف مؤقت') : t('Start timer', 'بدء المؤقت')}</span>
           </button>
           <button
             type="button"
             onClick={() => void handleLogNow()}
             disabled={saving}
-            className="h-11 shrink-0 whitespace-nowrap rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-soft)] px-4 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-tint-sage)] disabled:opacity-50"
+            className="h-11 w-full shrink-0 whitespace-nowrap rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-soft)] px-4 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-tint-sage)] disabled:opacity-50 sm:w-auto"
           >
             {saving ? t('Saving...', 'جارٍ الحفظ...') : t('Log session', 'حفظ الجلسة')}
           </button>

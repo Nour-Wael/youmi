@@ -50,7 +50,7 @@ export function WaterGlass({
   };
 
   return (
-    <div className="youmi-surface paper-grain flex h-full flex-col rounded-3xl p-5 sm:p-6">
+    <div className="youmi-surface paper-grain flex h-full flex-col rounded-3xl p-4 sm:p-6">
       <div className="flex items-start justify-between gap-2">
         <div>
           <h2 className="text-[17px] leading-snug font-semibold tracking-tight text-[var(--text-primary)] sm:text-[18px]">
@@ -295,8 +295,8 @@ export function WaterGlass({
           onClick={handleAdd}
           className="flex h-11 flex-1 items-center justify-center gap-2 rounded-2xl bg-[var(--accent-lavender)] px-4 text-sm font-semibold text-white transition-all hover:opacity-92 active:scale-[0.98]"
         >
-          <Plus className="h-4 w-4" />
-          <span className="whitespace-nowrap">
+          <Plus className="h-4 w-4 shrink-0" />
+          <span className="min-w-0 leading-tight text-center">
             {t(`Add glass (${glassSizeMl} ml)`, `إضافة كوب (${formatNumber(glassSizeMl)} مل)`)}
           </span>
         </button>

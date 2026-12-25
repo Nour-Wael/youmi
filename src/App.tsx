@@ -5,6 +5,7 @@ import {
   Flower2,
   HeartPulse,
   Home,
+  Lock,
   Menu,
   Moon,
   MoonStar,
@@ -20,6 +21,8 @@ import {
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {YoumiLogo} from './components/BotanicalSVGs.tsx';
 import {FocusModal} from './components/FocusModal.tsx';
+import {JOURNAL_TEMPLATES} from './components/journal/JournalTemplates.ts';
+import {ProfileLockScreen} from './components/ProfileLockScreen.tsx';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAWidgets.tsx';
 import {EventModal, QuickNoteModal, TaskModal} from './components/QuickModals.tsx';
 import {SignInScreen} from './components/SignInScreen.tsx';
@@ -37,9 +40,7 @@ import {RamadanSoonView} from './components/views/RamadanSoonView.tsx';
 import {SettingsView} from './components/views/SettingsView.tsx';
 import {TodayView} from './components/views/TodayView.tsx';
 import {WellnessSleepView} from './components/views/WellnessSleepView.tsx';
-import {detectTimeOfDay, isNightHour, toIsoDate} from './lib/dateUtils.ts';
 import {
-  authFetch,
   confirmPasswordReset,
   getAuthConfig,
   getCurrentUser,
@@ -51,22 +52,92 @@ import {
   type AuthConfig,
   type AuthUser,
 } from './lib/auth-client.ts';
-import {LanguageProvider, LanguageSwitcher} from './lib/i18n.tsx';
 import {
-  clearOfflineData,
-  enqueueOfflineMutation,
-  flushOfflineQueue,
-  loadCachedBootstrap,
-  saveCachedBootstrap,
-} from './lib/offlineCache.ts';
-import {JOURNAL_TEMPLATES} from './components/journal/JournalTemplates.ts';
+  restoreCloudToNewLocalProfile,
+  syncLocalProfileToCloud,
+} from './lib/cloudSync.ts';
+import {detectTimeOfDay, isNightHour, toIsoDate} from './lib/dateUtils.ts';
+import {LanguageProvider, LanguageSwitcher} from './lib/i18n.tsx';
+import type {SyncStateRecord} from './lib/localDb.ts';
+import {
+  addLocalFocusSession,
+  addLocalGrocery,
+  addLocalMeal,
+  addLocalMilestone,
+  addLocalPersonalDua,
+  addLocalQuranBookmark,
+  addLocalQuranReading,
+  addLocalSleepLog,
+  addLocalTransaction,
+  addLocalVisionItem,
+  addLocalWorkout,
+  checkLocalProfilePin,
+  clearProfileData,
+  createLocalGoal,
+  createLocalHabit,
+  createLocalJournalPage,
+  createLocalNote,
+  createLocalNotebook,
+  createLocalProfile,
+  deleteLocalEvent,
+  deleteLocalGoal,
+  deleteLocalGrocery,
+  deleteLocalHabit,
+  deleteLocalJournalEntry,
+  deleteLocalJournalPage,
+  deleteLocalMeal,
+  deleteLocalMilestone,
+  deleteLocalNote,
+  deleteLocalNotebook,
+  deleteLocalPersonalDua,
+  deleteLocalProfile,
+  deleteLocalQuranBookmark,
+  deleteLocalQuranReading,
+  deleteLocalSleepLog,
+  deleteLocalTask,
+  deleteLocalTransaction,
+  deleteLocalVisionItem,
+  deleteLocalWorkout,
+  duplicateLocalJournalPage,
+  ensureActiveProfile,
+  getProfileSyncState,
+  listLocalProfiles,
+  loadLocalBootstrap,
+  patchLocalTask,
+  putLocalWater,
+  removeLocalProfilePin,
+  renameLocalProfile,
+  reorderLocalJournalPages,
+  saveLocalBudget,
+  saveLocalEvent,
+  saveLocalIbadahReflection,
+  saveLocalTask,
+  saveLocalWellness,
+  seedProfileStarterData,
+  seedStarterNotebooksForProfile,
+  setActiveProfileId,
+  setLocalProfilePin,
+  toggleLocalAdhkarFavorite,
+  toggleLocalGrocery,
+  toggleLocalHabitLog,
+  toggleLocalMilestone,
+  toggleLocalPersonalDuaFavorite,
+  toggleLocalWorkout,
+  updateLocalHabit,
+  updateLocalIbadahSettings,
+  updateLocalJournalPage,
+  updateLocalNote,
+  updateLocalNotebook,
+  updateLocalPreferences,
+  upsertLocalAdhkarLog,
+  upsertLocalPrayerLog,
+  type PublicLocalProfile,
+} from './lib/localRepository.ts';
 import type {
   AdhkarCategory,
-  AdhkarLog,
   BootstrapPayload,
   Goal,
   Habit,
-  IbadahReflection,
   IbadahSettings,
   JournalNotebook,
   JournalPage,
@@ -79,7 +150,6 @@ import type {
   PlannerEvent,
   PlannerTask,
   PrayerKey,
-  PrayerLog,
   Preferences,
   QuranBookmark,
   QuranReading,
@@ -127,7 +197,19 @@ function navText(item: NavItem, mode: LanguageMode): string {
 }
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  // Local-first profiles state
+  const [localReady, setLocalReady] = useState(false);
+  const [profiles, setProfiles] = useState<PublicLocalProfile[]>([]);
+  const [activeProfile, setActiveProfile] = useState<PublicLocalProfile | null>(null);
+  const [unlockedProfileIds, setUnlockedProfileIds] = useState<Set<string>>(() => new Set());
+  const [syncState, setSyncState] = useState<SyncStateRecord | null>(null);
+
+  // Active planner data (strictly scoped to activeProfile.id)
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [data, setData] = useState<BootstrapPayload | null>(null);
+
+  // Optional cloud account state (Settings only — never blocks startup)
+  const [cloudUser, setCloudUser] = useState<AuthUser | null>(null);
   const [authConfig, setAuthConfig] = useState<AuthConfig>({
     googleEnabled: false,
     emailRecoveryEnabled: false,
@@ -139,18 +221,17 @@ export default function App() {
     }
     return null;
   });
-  const [authReady, setAuthReady] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return window.location.pathname === '/reset-password';
+  });
   const [authError, setAuthError] = useState<string | null>(null);
-  const [loadingData, setLoadingData] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [data, setData] = useState<BootstrapPayload | null>(null);
 
   const [section, setSection] = useState<NavSection>('today');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const todayIso = useMemo(() => toIsoDate(new Date()), []);
   const [selectedDate, setSelectedDate] = useState(todayIso);
 
-  // Local theme fallback before sign-in
   const [guestDark, setGuestDark] = useState(() => isNightHour());
   const [clockTick, setClockTick] = useState(0);
 
@@ -162,12 +243,20 @@ export default function App() {
   const [noteModalOpen, setNoteModalOpen] = useState(false);
   const [focusModalOpen, setFocusModalOpen] = useState(false);
 
-  // Toasts (centralized Arabic localization)
+  // Toasts
   const langModeRef = useRef<LanguageMode>('mixed');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const notify = useCallback((message: string, tone: ToastItem['tone'] = 'info') => {
     const arMap: Record<string, string> = {
-      'Signed out gently.': 'تم تسجيل الخروج بهدوء.',
+      'Signed out of cloud account. Your local data is still here.': 'تم تسجيل الخروج من السحابة. بياناتك المحلية ما زالت محفوظة.',
+      'Cloud account connected.': 'تم ربط الحساب السحابي.',
+      'Backup verified safely. Local data preserved.': 'تم تأكيد النسخة الاحتياطية بأمان وبقيت بياناتك المحلية محفوظة.',
+      'Restored into a new local profile.': 'تمت الاستعادة في ملف محلي جديد.',
+      'Profile created.': 'تم إنشاء الملف المحلي.',
+      'Profile updated.': 'تم تحديث الملف.',
+      'Profile PIN enabled.': 'تم تفعيل قفل PIN للملف.',
+      'Profile PIN removed.': 'تمت إزالة قفل PIN.',
+      'Profile deleted.': 'تم حذف الملف المحلي.',
       'Preferences saved.': 'تم حفظ التفضيلات.',
       'Could not save preferences.': 'تعذر حفظ التفضيلات.',
       'Task updated.': 'تم تحديث المهمة.',
@@ -210,9 +299,6 @@ export default function App() {
       'Could not update location.': 'تعذر تحديث الموقع.',
       'Location detected.': 'تم تحديد موقعك.',
       'Unable to detect location.': 'تعذر تحديد الموقع.',
-      'Showing saved offline data.': 'نُعرض بياناتك المحفوظة دون اتصال.',
-      'Synced offline changes.': 'تمت مزامنة التغييرات المحفوظة.',
-      'Saved offline — will sync when online.': 'حُفظ محليًا — ستتم المزامنة عند عودة الاتصال.',
     };
     let display = message;
     if (langModeRef.current === 'ar') {
@@ -231,8 +317,16 @@ export default function App() {
     setToasts((prev) => [...prev.slice(-2), {id, message: display, tone}]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3200);
+    }, 3400);
   }, []);
+
+  const handleStorageError = useCallback(
+    (err: unknown, fallback: string) => {
+      const msg = err instanceof Error ? err.message : fallback;
+      notify(msg, 'error');
+    },
+    [notify],
+  );
 
   // Re-evaluate time of day gently every 5 minutes
   useEffect(() => {
@@ -240,7 +334,51 @@ export default function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  // Load Express session user & public auth config
+  const loadProfileData = useCallback(async (profile: PublicLocalProfile) => {
+    setLoadError(null);
+    try {
+      const [snapshot, sState] = await Promise.all([
+        loadLocalBootstrap(profile.id),
+        getProfileSyncState(profile.id),
+      ]);
+      setData(snapshot);
+      setSyncState(sState);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Unable to open your local YOUMI storage.');
+    }
+  }, []);
+
+  // Initialize Guest-First local profile immediately on startup (never blocks on network/auth)
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const {profiles: allProfiles, activeProfile: chosen} = await ensureActiveProfile();
+        if (!active) return;
+        setProfiles(allProfiles);
+        setActiveProfile(chosen);
+        if (!chosen.pinEnabled) {
+          await loadProfileData(chosen);
+        } else {
+          setData(null);
+        }
+      } catch (err) {
+        if (!active) return;
+        setLoadError(
+          err instanceof Error
+            ? err.message
+            : 'Local storage is unavailable in this browser. Please allow site storage and refresh.',
+        );
+      } finally {
+        if (active) setLocalReady(true);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [loadProfileData]);
+
+  // Quietly inspect optional cloud session in the background (never blocks guest experience)
   useEffect(() => {
     let active = true;
     void (async () => {
@@ -248,16 +386,9 @@ export default function App() {
         const [config, user] = await Promise.all([getAuthConfig(), getCurrentUser()]);
         if (!active) return;
         setAuthConfig(config);
-        setCurrentUser(user);
-        if (!user) {
-          setData(null);
-          setLoadError(null);
-        }
+        setCloudUser(user);
       } catch {
-        if (!active) return;
-        setCurrentUser(null);
-      } finally {
-        if (active) setAuthReady(true);
+        // Offline or server unreachable — guest mode continues smoothly
       }
     })();
     return () => {
@@ -265,73 +396,199 @@ export default function App() {
     };
   }, []);
 
-  const currentUid = currentUser?.uid;
+  const profileId = activeProfile?.id ?? '';
 
-  const fetchBootstrap = useCallback(async () => {
-    setLoadingData(true);
-    setLoadError(null);
-    const uid = currentUid;
+  const isProfileLocked = Boolean(
+    activeProfile && activeProfile.pinEnabled && !unlockedProfileIds.has(activeProfile.id),
+  );
+
+  // ===== Profile Management Handlers =====
+  const refreshProfilesList = useCallback(async () => {
+    const all = await listLocalProfiles();
+    setProfiles(all);
+    return all;
+  }, []);
+
+  const handleSwitchProfile = async (nextId: string) => {
+    await setActiveProfileId(nextId);
+    const all = await refreshProfilesList();
+    const target = all.find((p) => p.id === nextId);
+    if (!target) return;
+    setActiveProfile(target);
+    setSection('today');
+    if (target.pinEnabled && !unlockedProfileIds.has(target.id)) {
+      setData(null);
+    } else {
+      await loadProfileData(target);
+    }
+  };
+
+  const handleUnlockActiveProfile = async (pin: string): Promise<boolean> => {
+    if (!activeProfile) return false;
+    const ok = await checkLocalProfilePin(activeProfile.id, pin);
+    if (!ok) return false;
+    setUnlockedProfileIds((prev) => new Set(prev).add(activeProfile.id));
+    await loadProfileData(activeProfile);
+    return true;
+  };
+
+  const handleCreateProfile = async (options: {
+    displayName: string;
+    avatarColor: string;
+    seedStarter: boolean;
+    pin?: string;
+  }) => {
+    const created = await createLocalProfile(options);
+    await setActiveProfileId(created.id);
+    const all = await refreshProfilesList();
+    setProfiles(all);
+    setActiveProfile(created);
+    if (created.pinEnabled) {
+      setUnlockedProfileIds((prev) => new Set(prev).add(created.id));
+    }
+    await loadProfileData(created);
+    notify('Profile created.', 'success');
+  };
+
+  const handleRenameProfile = async (id: string, displayName: string, avatarColor: string) => {
+    const updated = await renameLocalProfile(id, displayName, avatarColor);
+    await refreshProfilesList();
+    if (activeProfile?.id === id) {
+      setActiveProfile(updated);
+      setData((c) => (c ? {...c, user: {...c.user, displayName: updated.displayName}} : c));
+    }
+    notify('Profile updated.', 'success');
+  };
+
+  const handleSetProfilePin = async (id: string, pin: string) => {
+    const updated = await setLocalProfilePin(id, pin);
+    await refreshProfilesList();
+    setUnlockedProfileIds((prev) => new Set(prev).add(id));
+    if (activeProfile?.id === id) {
+      setActiveProfile(updated);
+    }
+    notify('Profile PIN enabled.', 'success');
+  };
+
+  const handleRemoveProfilePin = async (id: string, currentPin: string) => {
+    const updated = await removeLocalProfilePin(id, currentPin);
+    await refreshProfilesList();
+    if (activeProfile?.id === id) {
+      setActiveProfile(updated);
+    }
+    notify('Profile PIN removed.', 'success');
+  };
+
+  const handleDeleteProfile = async (id: string) => {
+    const remaining = await deleteLocalProfile(id);
+    setProfiles(remaining);
+    setUnlockedProfileIds((prev) => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+    const nextActive = remaining[0];
+    setActiveProfile(nextActive);
+    if (nextActive.pinEnabled && !unlockedProfileIds.has(nextActive.id)) {
+      setData(null);
+    } else {
+      await loadProfileData(nextActive);
+    }
+    notify('Profile deleted.');
+  };
+
+  const handleLockCurrentProfileNow = () => {
+    if (!activeProfile || !activeProfile.pinEnabled) return;
+    setUnlockedProfileIds((prev) => {
+      const next = new Set(prev);
+      next.delete(activeProfile.id);
+      return next;
+    });
+    setData(null);
+  };
+
+  // ===== Optional Cloud Auth & Sync Handlers =====
+  const handleGoogleSignIn = async () => {
+    setAuthError(null);
     try {
-      const res = await authFetch('/api/bootstrap');
-      if (res.status === 401) {
-        setCurrentUser(null);
-        setData(null);
-        return;
+      const user = await signInWithGoogleOAuth();
+      if (user) {
+        setCloudUser(user);
+        setAuthModalOpen(false);
+        setSection('settings');
+        notify('Cloud account connected.', 'success');
       }
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || 'Could not load your planner right now.');
-      }
-      const payload = (await res.json()) as BootstrapPayload;
-      setData(payload);
-      if (uid) saveCachedBootstrap(uid, payload);
     } catch (err) {
-      if (uid) {
-        const cached = loadCachedBootstrap(uid);
-        if (cached) {
-          setData(cached);
-          setLoadError(null);
-          notify('Showing saved offline data.', 'info');
-          setLoadingData(false);
-          return;
-        }
-      }
-      console.error('Bootstrap error:', err);
-      setLoadError(err instanceof Error ? err.message : 'Unable to connect to your planner.');
-    } finally {
-      setLoadingData(false);
+      setAuthError(err instanceof Error ? err.message : 'Unable to sign in with Google. Please try again.');
     }
-  }, [currentUid, notify]);
+  };
 
-  useEffect(() => {
-    if (currentUser) {
-      void fetchBootstrap();
+  const handleEmailLogin = async (email: string, password: string) => {
+    setAuthError(null);
+    const user = await loginWithEmail({email, password});
+    setCloudUser(user);
+    setAuthModalOpen(false);
+    setSection('settings');
+    notify('Cloud account connected.', 'success');
+  };
+
+  const handleEmailRegister = async (displayName: string, email: string, password: string) => {
+    setAuthError(null);
+    const user = await registerWithEmail({displayName, email, password});
+    setCloudUser(user);
+    setAuthModalOpen(false);
+    setSection('settings');
+    notify('Cloud account connected.', 'success');
+  };
+
+  const handleClearResetToken = () => {
+    setResetToken(null);
+    if (window.location.pathname === '/reset-password') {
+      window.history.replaceState({}, document.title, '/');
     }
-  }, [currentUser, fetchBootstrap]);
+  };
 
-  // Persist local read cache whenever planner data changes (debounced gently)
-  useEffect(() => {
-    if (!currentUser || !data) return;
-    const timer = window.setTimeout(() => {
-      saveCachedBootstrap(currentUser.uid, data);
-    }, 800);
-    return () => window.clearTimeout(timer);
-  }, [currentUser, data]);
+  const handleCloudSignOut = async () => {
+    await logoutSession();
+    setCloudUser(null);
+    notify('Signed out of cloud account. Your local data is still here.');
+  };
 
-  // Replay queued offline updates when connection returns
-  useEffect(() => {
-    if (!currentUser) return;
-    const syncQueue = async () => {
-      if (!navigator.onLine) return;
-      const {synced} = await flushOfflineQueue(currentUser.uid, authFetch);
-      if (synced > 0) {
-        notify('Synced offline changes.', 'success');
-        void fetchBootstrap();
-      }
-    };
-    window.addEventListener('online', syncQueue);
-    return () => window.removeEventListener('online', syncQueue);
-  }, [currentUser, fetchBootstrap, notify]);
+  const handleSyncNow = async () => {
+    if (!activeProfile || !cloudUser) return;
+    try {
+      await syncLocalProfileToCloud(activeProfile.id, cloudUser.uid, cloudUser.email);
+      const [sState, all] = await Promise.all([
+        getProfileSyncState(activeProfile.id),
+        refreshProfilesList(),
+      ]);
+      setSyncState(sState);
+      const refreshed = all.find((p) => p.id === activeProfile.id);
+      if (refreshed) setActiveProfile(refreshed);
+      notify('Backup verified safely. Local data preserved.', 'success');
+    } catch (err) {
+      const sState = await getProfileSyncState(activeProfile.id);
+      setSyncState(sState);
+      handleStorageError(err, 'Could not complete cloud backup.');
+    }
+  };
+
+  const handleRestoreFromCloud = async () => {
+    if (!cloudUser) return;
+    try {
+      const restored = await restoreCloudToNewLocalProfile(
+        cloudUser.uid,
+        cloudUser.email,
+        cloudUser.displayName,
+      );
+      await refreshProfilesList();
+      setActiveProfile(restored);
+      await loadProfileData(restored);
+      notify('Restored into a new local profile.', 'success');
+    } catch (err) {
+      handleStorageError(err, 'Could not restore cloud backup right now.');
+    }
+  };
 
   // Compute active theme & hero scene
   const isDark = useMemo(() => {
@@ -348,7 +605,6 @@ export default function App() {
     return detectTimeOfDay();
   }, [data?.preferences.timeOverride, clockTick]);
 
-  // Apply .dark class + ALL theme-color meta tags
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
     const metas = document.querySelectorAll('meta[name="theme-color"]');
@@ -357,110 +613,20 @@ export default function App() {
     });
   }, [isDark]);
 
-  // Helper for JSON API calls (queues supported updates safely while offline)
-  const makeQueuedError = () => {
-    const e = new Error('Saved offline — will sync when online.');
-    e.name = 'OfflineQueuedError';
-    return e;
-  };
-  const isQueuedError = (err: unknown) =>
-    err instanceof Error && err.name === 'OfflineQueuedError';
-
-  async function apiJson<T>(url: string, init: RequestInit): Promise<T> {
-    const uid = currentUser?.uid;
-    const method = (init.method ?? 'GET').toUpperCase();
-    const canQueue = method === 'PATCH' || method === 'PUT' || method === 'DELETE';
-
-    if (typeof navigator !== 'undefined' && !navigator.onLine && canQueue && uid) {
-      if (enqueueOfflineMutation(uid, url, init)) {
-        notify('Saved offline — will sync when online.', 'info');
-        throw makeQueuedError();
-      }
-    }
-
-    try {
-      const res = await authFetch(url, init);
-      if (res.status === 401) {
-        setCurrentUser(null);
-        setData(null);
-        throw new Error('Please sign in again.');
-      }
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        throw new Error(errBody.error || 'Request failed. Please try again.');
-      }
-      return (await res.json()) as T;
-    } catch (err) {
-      if (canQueue && uid && (err instanceof TypeError || !navigator.onLine)) {
-        if (enqueueOfflineMutation(uid, url, init)) {
-          notify('Saved offline — will sync when online.', 'info');
-          throw makeQueuedError();
-        }
-      }
-      throw err;
-    }
-  }
-
-  // Auth handlers
-  const handleGoogleSignIn = async () => {
-    setAuthError(null);
-    try {
-      const user = await signInWithGoogleOAuth();
-      if (user) {
-        setCurrentUser(user);
-      }
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Unable to sign in with Google. Please try again.');
-    }
-  };
-
-  const handleEmailLogin = async (email: string, password: string) => {
-    setAuthError(null);
-    const user = await loginWithEmail({email, password});
-    setCurrentUser(user);
-  };
-
-  const handleEmailRegister = async (displayName: string, email: string, password: string) => {
-    setAuthError(null);
-    const user = await registerWithEmail({displayName, email, password});
-    setCurrentUser(user);
-  };
-
-  const handleClearResetToken = () => {
-    setResetToken(null);
-    if (window.location.pathname === '/reset-password') {
-      window.history.replaceState({}, document.title, '/');
-    }
-  };
-
-  const handleSignOut = async () => {
-    clearOfflineData(currentUser?.uid);
-    await logoutSession();
-    setCurrentUser(null);
-    setData(null);
-    setLoadError(null);
-    setSection('today');
-    notify('Signed out gently.');
-  };
-
-  // Preferences
+  // ===== Local-First CRUD Handlers (strictly scoped to profileId) =====
   const updatePreferences = async (patch: Partial<Preferences>) => {
-    if (!data) return;
+    if (!data || !profileId) return;
     const prev = data.preferences;
     setData({...data, preferences: {...prev, ...patch}});
     try {
-      const res = await apiJson<{preferences: Preferences}>('/api/preferences', {
-        method: 'PATCH',
-        body: JSON.stringify(patch),
-      });
-      setData((curr) => (curr ? {...curr, preferences: res.preferences} : curr));
+      const updated = await updateLocalPreferences(profileId, patch);
+      setData((curr) => (curr ? {...curr, preferences: updated} : curr));
       if (patch.greetingName || patch.waterGoalMl || patch.glassSizeMl) {
         notify('Preferences saved.', 'success');
       }
     } catch (err) {
-      if (isQueuedError(err)) return;
       setData((curr) => (curr ? {...curr, preferences: prev} : curr));
-      notify(err instanceof Error ? err.message : 'Could not save preferences.', 'error');
+      handleStorageError(err, 'Could not save preferences.');
     }
   };
 
@@ -472,83 +638,72 @@ export default function App() {
     void updatePreferences({themeMode: isDark ? 'morning' : 'night'});
   };
 
-  // Tasks CRUD
   const handleSaveTask = async (payload: Omit<PlannerTask, 'id' | 'completed'>, id?: number) => {
+    if (!profileId) return;
+    const existing = id ? data?.tasks.find((t) => t.id === id) : undefined;
+    const saved = await saveLocalTask(profileId, {...payload, completed: existing?.completed ?? false}, id);
     if (id) {
-      const res = await apiJson<{task: PlannerTask}>(`/api/tasks/${id}`, {
-        method: 'PATCH',
-        body: JSON.stringify(payload),
-      });
-      setData((c) => (c ? {...c, tasks: c.tasks.map((t) => (t.id === id ? res.task : t))} : c));
+      setData((c) => (c ? {...c, tasks: c.tasks.map((t) => (t.id === id ? saved : t))} : c));
       notify('Task updated.', 'success');
     } else {
-      const res = await apiJson<{task: PlannerTask}>('/api/tasks', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      setData((c) => (c ? {...c, tasks: [...c.tasks, res.task]} : c));
+      setData((c) => (c ? {...c, tasks: [...c.tasks, saved]} : c));
       notify('Task added.', 'success');
     }
   };
 
   const handleToggleTask = async (task: PlannerTask) => {
+    if (!profileId) return;
     const next = !task.completed;
     setData((c) => (c ? {...c, tasks: c.tasks.map((t) => (t.id === task.id ? {...t, completed: next} : t))} : c));
     try {
-      await apiJson(`/api/tasks/${task.id}`, {method: 'PATCH', body: JSON.stringify({completed: next})});
+      await patchLocalTask(profileId, task.id, {completed: next});
       if (next) notify('Task completed.', 'success');
-    } catch {
+    } catch (err) {
       setData((c) => (c ? {...c, tasks: c.tasks.map((t) => (t.id === task.id ? task : t))} : c));
-      notify('Could not update task.', 'error');
+      handleStorageError(err, 'Could not update task.');
     }
   };
 
   const handleDeleteTask = async (id: number) => {
+    if (!profileId) return;
     const prev = data?.tasks ?? [];
     setData((c) => (c ? {...c, tasks: c.tasks.filter((t) => t.id !== id)} : c));
     try {
-      await apiJson(`/api/tasks/${id}`, {method: 'DELETE'});
+      await deleteLocalTask(profileId, id);
       notify('Task removed.');
-    } catch {
+    } catch (err) {
       setData((c) => (c ? {...c, tasks: prev} : c));
-      notify('Could not delete task.', 'error');
+      handleStorageError(err, 'Could not delete task.');
     }
   };
 
-  // Events CRUD
   const handleSaveEvent = async (payload: Omit<PlannerEvent, 'id'>, id?: number) => {
+    if (!profileId) return;
+    const saved = await saveLocalEvent(profileId, payload, id);
     if (id) {
-      const res = await apiJson<{event: PlannerEvent}>(`/api/events/${id}`, {
-        method: 'PATCH',
-        body: JSON.stringify(payload),
-      });
-      setData((c) => (c ? {...c, events: c.events.map((e) => (e.id === id ? res.event : e))} : c));
+      setData((c) => (c ? {...c, events: c.events.map((e) => (e.id === id ? saved : e))} : c));
       notify('Event updated.', 'success');
     } else {
-      const res = await apiJson<{event: PlannerEvent}>('/api/events', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      setData((c) => (c ? {...c, events: [...c.events, res.event]} : c));
+      setData((c) => (c ? {...c, events: [...c.events, saved]} : c));
       notify('Event scheduled.', 'success');
     }
   };
 
   const handleDeleteEvent = async (id: number) => {
+    if (!profileId) return;
     const prev = data?.events ?? [];
     setData((c) => (c ? {...c, events: c.events.filter((e) => e.id !== id)} : c));
     try {
-      await apiJson(`/api/events/${id}`, {method: 'DELETE'});
+      await deleteLocalEvent(profileId, id);
       notify('Event deleted.');
-    } catch {
+    } catch (err) {
       setData((c) => (c ? {...c, events: prev} : c));
-      notify('Could not delete event.', 'error');
+      handleStorageError(err, 'Could not delete event.');
     }
   };
 
-  // Water Tracker
   const adjustWater = async (deltaGlasses: number) => {
-    if (!data) return;
+    if (!data || !profileId) return;
     const current = data.waterLogs.find((w) => w.date === selectedDate) ?? {
       id: -1,
       date: selectedDate,
@@ -565,25 +720,20 @@ export default function App() {
     });
 
     try {
-      const res = await apiJson<{waterLog: {id: number; date: string; amountMl: number; glasses: number}}>(
-        `/api/water/${selectedDate}`,
-        {method: 'PUT', body: JSON.stringify({amountMl: nextMl, glasses: nextGlasses})},
-      );
+      const saved = await putLocalWater(profileId, selectedDate, nextMl, nextGlasses);
       setData((c) => {
         if (!c) return c;
         const others = c.waterLogs.filter((w) => w.date !== selectedDate);
-        return {...c, waterLogs: [res.waterLog, ...others]};
+        return {...c, waterLogs: [saved, ...others]};
       });
     } catch (err) {
-      if (isQueuedError(err)) return;
-      notify('Could not save hydration update.', 'error');
-      void fetchBootstrap();
+      handleStorageError(err, 'Could not save hydration update.');
+      if (activeProfile) void loadProfileData(activeProfile);
     }
   };
 
-  // Habits & Orchard
   const handleToggleHabit = async (habitId: number, date: string) => {
-    if (!data) return;
+    if (!data || !profileId) return;
     const exists = data.habitLogs.some((l) => l.habitId === habitId && l.date === date);
     setData((c) => {
       if (!c) return c;
@@ -593,10 +743,7 @@ export default function App() {
       return {...c, habitLogs: [{id: -Date.now(), habitId, date}, ...c.habitLogs]};
     });
     try {
-      const res = await apiJson<{completed: boolean; log?: {id: number; habitId: number; date: string}}>(
-        `/api/habits/${habitId}/toggle`,
-        {method: 'POST', body: JSON.stringify({date})},
-      );
+      const res = await toggleLocalHabitLog(profileId, habitId, date);
       if (res.completed && res.log) {
         setData((c) =>
           c
@@ -607,41 +754,40 @@ export default function App() {
             : c,
         );
       }
-    } catch {
-      notify('Could not update habit.', 'error');
-      void fetchBootstrap();
+    } catch (err) {
+      handleStorageError(err, 'Could not update habit.');
+      if (activeProfile) void loadProfileData(activeProfile);
     }
   };
 
   const handleCreateHabit = async (payload: Omit<Habit, 'id' | 'createdAt'>) => {
-    const res = await apiJson<{habit: Habit}>('/api/habits', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    setData((c) => (c ? {...c, habits: [...c.habits, res.habit]} : c));
+    if (!profileId) return;
+    const habit = await createLocalHabit(profileId, payload);
+    setData((c) => (c ? {...c, habits: [...c.habits, habit]} : c));
     notify('New habit flower planted.', 'success');
   };
 
   const handleUpdateHabit = async (id: number, payload: Partial<Omit<Habit, 'id' | 'createdAt'>>) => {
-    const res = await apiJson<{habit: Habit}>(`/api/habits/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    });
-    setData((c) => (c ? {...c, habits: c.habits.map((h) => (h.id === id ? res.habit : h))} : c));
-    notify('Habit updated.', 'success');
+    if (!profileId) return;
+    const updated = await updateLocalHabit(profileId, id, payload);
+    if (updated) {
+      setData((c) => (c ? {...c, habits: c.habits.map((h) => (h.id === id ? updated : h))} : c));
+      notify('Habit updated.', 'success');
+    }
   };
 
   const handleDeleteHabit = async (id: number) => {
-    await apiJson(`/api/habits/${id}`, {method: 'DELETE'});
+    if (!profileId) return;
+    await deleteLocalHabit(profileId, id);
     setData((c) =>
       c ? {...c, habits: c.habits.filter((h) => h.id !== id), habitLogs: c.habitLogs.filter((l) => l.habitId !== id)} : c,
     );
     notify('Habit removed.');
   };
 
-  // Journal & Scrapbooks
   const handleDeleteJournal = async (id: number) => {
-    await apiJson(`/api/journal/${id}`, {method: 'DELETE'});
+    if (!profileId) return;
+    await deleteLocalJournalEntry(profileId, id);
     setData((c) => (c ? {...c, journalEntries: c.journalEntries.filter((j) => j.id !== id)} : c));
     notify('Journal entry deleted.');
   };
@@ -655,62 +801,63 @@ export default function App() {
     templateId: string;
   }): Promise<JournalNotebook> => {
     const tpl = JOURNAL_TEMPLATES.find((t) => t.id === payload.templateId) ?? JOURNAL_TEMPLATES[0];
-    const res = await apiJson<{notebook: JournalNotebook; page: JournalPage | null}>('/api/notebooks', {
-      method: 'POST',
-      body: JSON.stringify({
+    const {notebook, page} = await createLocalNotebook(
+      profileId,
+      {
         title: payload.title,
         description: payload.description,
         coverStyle: payload.coverStyle,
         coverColor: payload.coverColor,
         ribbonColor: payload.ribbonColor,
-        initialPage: {
-          title: tpl.name === 'Blank Notebook' ? 'First page' : tpl.name,
-          date: todayIso,
-          mood: 'calm',
-          paperStyle: tpl.paperStyle,
-          paperTint: tpl.paperTint,
-          borderStyle: tpl.borderStyle,
-          templateId: tpl.id,
-          elements: tpl.build(todayIso),
-        },
-      }),
-    });
+      },
+      {
+        title: tpl.name === 'Blank Notebook' ? 'First page' : tpl.name,
+        date: todayIso,
+        mood: 'calm',
+        paperStyle: tpl.paperStyle,
+        paperTint: tpl.paperTint,
+        borderStyle: tpl.borderStyle,
+        templateId: tpl.id,
+        elements: tpl.build(todayIso),
+      },
+    );
     setData((c) =>
       c
         ? {
             ...c,
-            journalNotebooks: [res.notebook, ...c.journalNotebooks],
-            journalPages: res.page ? [...c.journalPages, res.page] : c.journalPages,
+            journalNotebooks: [notebook, ...c.journalNotebooks],
+            journalPages: [...c.journalPages, page],
           }
         : c,
     );
-    notify(`Created "${res.notebook.title}".`, 'success');
-    return res.notebook;
+    notify(`Created "${notebook.title}".`, 'success');
+    return notebook;
   };
 
   const handleUpdateNotebook = async (
     id: number,
     patch: Partial<Pick<JournalNotebook, 'title' | 'description' | 'coverStyle' | 'coverColor' | 'ribbonColor'>>,
   ) => {
-    const res = await apiJson<{notebook: JournalNotebook}>(`/api/notebooks/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    });
-    setData((c) =>
-      c
-        ? {
-            ...c,
-            journalNotebooks: c.journalNotebooks.map((n) =>
-              n.id === id ? {...n, ...res.notebook, pageCount: n.pageCount} : n,
-            ),
-          }
-        : c,
-    );
-    notify('Notebook cover updated.', 'success');
+    if (!profileId) return;
+    const updated = await updateLocalNotebook(profileId, id, patch);
+    if (updated) {
+      setData((c) =>
+        c
+          ? {
+              ...c,
+              journalNotebooks: c.journalNotebooks.map((n) =>
+                n.id === id ? {...n, ...updated, pageCount: n.pageCount} : n,
+              ),
+            }
+          : c,
+      );
+      notify('Notebook cover updated.', 'success');
+    }
   };
 
   const handleDeleteNotebook = async (id: number) => {
-    await apiJson(`/api/notebooks/${id}`, {method: 'DELETE'});
+    if (!profileId) return;
+    await deleteLocalNotebook(profileId, id);
     setData((c) =>
       c
         ? {
@@ -724,8 +871,9 @@ export default function App() {
   };
 
   const handleSeedStarterNotebooks = async () => {
-    await apiJson('/api/notebooks/starter', {method: 'POST'});
-    await fetchBootstrap();
+    if (!profileId || !activeProfile) return;
+    await seedStarterNotebooksForProfile(profileId);
+    await loadProfileData(activeProfile);
     notify('Four starter journals added to your shelf.', 'success');
   };
 
@@ -733,91 +881,55 @@ export default function App() {
     notebookId: number,
     payload: Omit<JournalPage, 'id' | 'notebookId' | 'pageOrder' | 'createdAt' | 'updatedAt'>,
   ): Promise<JournalPage> => {
-    const res = await apiJson<{page: JournalPage}>(`/api/notebooks/${notebookId}/pages`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    const page = await createLocalJournalPage(profileId, notebookId, payload);
     setData((c) =>
       c
         ? {
             ...c,
-            journalPages: [...c.journalPages, res.page],
+            journalPages: [...c.journalPages, page],
             journalNotebooks: c.journalNotebooks.map((n) =>
-              n.id === notebookId ? {...n, pageCount: n.pageCount + 1, updatedAt: res.page.updatedAt} : n,
+              n.id === notebookId ? {...n, pageCount: n.pageCount + 1, updatedAt: page.updatedAt} : n,
             ),
           }
         : c,
     );
-    return res.page;
+    return page;
   };
 
   const handleUpdatePage = async (
     pageId: number,
     patch: Partial<Omit<JournalPage, 'id' | 'notebookId' | 'createdAt' | 'updatedAt'>>,
   ) => {
+    if (!profileId) return;
     try {
-      const res = await apiJson<{page: JournalPage}>(`/api/pages/${pageId}`, {
-        method: 'PATCH',
-        body: JSON.stringify(patch),
-      });
+      const updated = await updateLocalJournalPage(profileId, pageId, patch);
+      if (!updated) return;
       setData((c) =>
         c
           ? {
               ...c,
-              journalPages: c.journalPages.map((p) => (p.id === pageId ? res.page : p)),
+              journalPages: c.journalPages.map((p) => (p.id === pageId ? updated : p)),
               journalNotebooks: c.journalNotebooks.map((n) =>
-                n.id === res.page.notebookId ? {...n, updatedAt: res.page.updatedAt} : n,
+                n.id === updated.notebookId ? {...n, updatedAt: updated.updatedAt} : n,
               ),
             }
           : c,
       );
     } catch (err) {
-      if (isQueuedError(err)) {
-        setData((c) =>
-          c
-            ? {
-                ...c,
-                journalPages: c.journalPages.map((p) =>
-                  p.id === pageId ? {...p, ...patch, updatedAt: new Date().toISOString()} : p,
-                ),
-              }
-            : c,
-        );
-        return;
-      }
+      handleStorageError(err, 'Could not save journal page changes.');
       throw err;
     }
   };
 
   const handleDuplicatePage = async (pageId: number): Promise<JournalPage> => {
-    const res = await apiJson<{page: JournalPage}>(`/api/pages/${pageId}/duplicate`, {
-      method: 'POST',
-    });
-    setData((c) => {
-      if (!c) return c;
-      const siblings = c.journalPages
-        .filter((p) => p.notebookId === res.page.notebookId)
-        .sort((a, b) => a.pageOrder - b.pageOrder || a.id - b.id);
-      const others = c.journalPages.filter((p) => p.notebookId !== res.page.notebookId);
-      const idx = siblings.findIndex((p) => p.id === pageId);
-      siblings.splice(idx + 1, 0, res.page);
-      const reindexed = siblings.map((p, i) => ({...p, pageOrder: i}));
-      return {
-        ...c,
-        journalPages: [...others, ...reindexed],
-        journalNotebooks: c.journalNotebooks.map((n) =>
-          n.id === res.page.notebookId ? {...n, pageCount: n.pageCount + 1, updatedAt: res.page.updatedAt} : n,
-        ),
-      };
-    });
-    return res.page;
+    const duplicated = await duplicateLocalJournalPage(profileId, pageId);
+    if (activeProfile) await loadProfileData(activeProfile);
+    return duplicated;
   };
 
   const handleReorderPages = async (notebookId: number, orderedPageIds: number[]) => {
-    await apiJson('/api/pages/reorder', {
-      method: 'POST',
-      body: JSON.stringify({notebookId, orderedPageIds}),
-    });
+    if (!profileId) return;
+    await reorderLocalJournalPages(profileId, notebookId, orderedPageIds);
     const orderMap = new Map(orderedPageIds.map((id, i) => [id, i]));
     setData((c) =>
       c
@@ -832,8 +944,9 @@ export default function App() {
   };
 
   const handleDeletePage = async (pageId: number) => {
+    if (!profileId) return;
     const target = data?.journalPages.find((p) => p.id === pageId);
-    await apiJson(`/api/pages/${pageId}`, {method: 'DELETE'});
+    await deleteLocalJournalPage(profileId, pageId);
     setData((c) =>
       c
         ? {
@@ -849,26 +962,26 @@ export default function App() {
     );
   };
 
-  // Goals & Vision
   const handleCreateGoal = async (payload: Omit<Goal, 'id' | 'milestones'>) => {
-    const res = await apiJson<{goal: Goal}>('/api/goals', {method: 'POST', body: JSON.stringify(payload)});
-    setData((c) => (c ? {...c, goals: [...c.goals, res.goal]} : c));
+    if (!profileId) return;
+    const goal = await createLocalGoal(profileId, payload);
+    setData((c) => (c ? {...c, goals: [...c.goals, goal]} : c));
     notify('Goal created.', 'success');
   };
   const handleDeleteGoal = async (id: number) => {
-    await apiJson(`/api/goals/${id}`, {method: 'DELETE'});
+    if (!profileId) return;
+    await deleteLocalGoal(profileId, id);
     setData((c) => (c ? {...c, goals: c.goals.filter((g) => g.id !== id)} : c));
   };
   const handleAddMilestone = async (goalId: number, title: string) => {
-    const res = await apiJson<{milestone: Goal['milestones'][number]}>(`/api/goals/${goalId}/milestones`, {
-      method: 'POST',
-      body: JSON.stringify({title}),
-    });
+    if (!profileId) return;
+    const milestone = await addLocalMilestone(profileId, goalId, title);
     setData((c) =>
-      c ? {...c, goals: c.goals.map((g) => (g.id === goalId ? {...g, milestones: [...g.milestones, res.milestone]} : g))} : c,
+      c ? {...c, goals: c.goals.map((g) => (g.id === goalId ? {...g, milestones: [...g.milestones, milestone]} : g))} : c,
     );
   };
   const handleToggleMilestone = async (id: number, completed: boolean) => {
+    if (!profileId) return;
     setData((c) =>
       c
         ? {
@@ -880,195 +993,187 @@ export default function App() {
           }
         : c,
     );
-    await apiJson(`/api/milestones/${id}`, {method: 'PATCH', body: JSON.stringify({completed})});
+    await toggleLocalMilestone(profileId, id, completed);
   };
   const handleDeleteMilestone = async (id: number) => {
-    await apiJson(`/api/milestones/${id}`, {method: 'DELETE'});
+    if (!profileId) return;
+    await deleteLocalMilestone(profileId, id);
     setData((c) =>
       c ? {...c, goals: c.goals.map((g) => ({...g, milestones: g.milestones.filter((m) => m.id !== id)}))} : c,
     );
   };
   const handleCreateVision = async (payload: Omit<VisionItem, 'id'>) => {
-    const res = await apiJson<{item: VisionItem}>('/api/vision', {method: 'POST', body: JSON.stringify(payload)});
-    setData((c) => (c ? {...c, visionItems: [res.item, ...c.visionItems]} : c));
+    if (!profileId) return;
+    const item = await addLocalVisionItem(profileId, payload);
+    setData((c) => (c ? {...c, visionItems: [item, ...c.visionItems]} : c));
     notify('Added to your vision board.', 'success');
   };
   const handleDeleteVision = async (id: number) => {
-    await apiJson(`/api/vision/${id}`, {method: 'DELETE'});
+    if (!profileId) return;
+    await deleteLocalVisionItem(profileId, id);
     setData((c) => (c ? {...c, visionItems: c.visionItems.filter((v) => v.id !== id)} : c));
   };
 
-  // Wellness & Sleep
   const handleSaveWellness = async (date: string, payload: Omit<WellnessLog, 'id' | 'date'>) => {
-    const res = await apiJson<{wellnessLog: WellnessLog}>(`/api/wellness/${date}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
+    if (!profileId) return;
+    const wellnessLog = await saveLocalWellness(profileId, date, payload);
     setData((c) =>
-      c ? {...c, wellnessLogs: [res.wellnessLog, ...c.wellnessLogs.filter((w) => w.date !== date)]} : c,
+      c ? {...c, wellnessLogs: [wellnessLog, ...c.wellnessLogs.filter((w) => w.date !== date)]} : c,
     );
     notify('Wellness check-in saved.', 'success');
   };
   const handleAddSleep = async (payload: Omit<SleepLog, 'id'>) => {
-    const res = await apiJson<{sleepLog: SleepLog}>('/api/sleep', {method: 'POST', body: JSON.stringify(payload)});
-    setData((c) => (c ? {...c, sleepLogs: [res.sleepLog, ...c.sleepLogs]} : c));
+    if (!profileId) return;
+    const sleepLog = await addLocalSleepLog(profileId, payload);
+    setData((c) => (c ? {...c, sleepLogs: [sleepLog, ...c.sleepLogs]} : c));
     notify('Sleep logged.', 'success');
   };
   const handleDeleteSleep = async (id: number) => {
-    await apiJson(`/api/sleep/${id}`, {method: 'DELETE'});
+    if (!profileId) return;
+    await deleteLocalSleepLog(profileId, id);
     setData((c) => (c ? {...c, sleepLogs: c.sleepLogs.filter((s) => s.id !== id)} : c));
   };
 
-  // Fitness
   const handleAddWorkout = async (payload: Omit<Workout, 'id'>) => {
-    const res = await apiJson<{workout: Workout}>('/api/workouts', {method: 'POST', body: JSON.stringify(payload)});
-    setData((c) => (c ? {...c, workouts: [res.workout, ...c.workouts]} : c));
+    if (!profileId) return;
+    const workout = await addLocalWorkout(profileId, payload);
+    setData((c) => (c ? {...c, workouts: [workout, ...c.workouts]} : c));
     notify('Movement logged.', 'success');
   };
   const handleToggleWorkout = async (id: number, completed: boolean) => {
-    const res = await apiJson<{workout: Workout}>(`/api/workouts/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({completed}),
-    });
-    setData((c) => (c ? {...c, workouts: c.workouts.map((w) => (w.id === id ? res.workout : w))} : c));
+    if (!profileId) return;
+    const workout = await toggleLocalWorkout(profileId, id, completed);
+    if (workout) {
+      setData((c) => (c ? {...c, workouts: c.workouts.map((w) => (w.id === id ? workout : w))} : c));
+    }
   };
   const handleDeleteWorkout = async (id: number) => {
-    await apiJson(`/api/workouts/${id}`, {method: 'DELETE'});
+    if (!profileId) return;
+    await deleteLocalWorkout(profileId, id);
     setData((c) => (c ? {...c, workouts: c.workouts.filter((w) => w.id !== id)} : c));
   };
 
-  // Nutrition
   const handleAddMeal = async (payload: Omit<Meal, 'id'>) => {
-    const res = await apiJson<{meal: Meal}>('/api/meals', {method: 'POST', body: JSON.stringify(payload)});
-    setData((c) => (c ? {...c, meals: [...c.meals, res.meal]} : c));
+    if (!profileId) return;
+    const meal = await addLocalMeal(profileId, payload);
+    setData((c) => (c ? {...c, meals: [...c.meals, meal]} : c));
     notify('Meal logged.', 'success');
   };
   const handleDeleteMeal = async (id: number) => {
-    await apiJson(`/api/meals/${id}`, {method: 'DELETE'});
+    if (!profileId) return;
+    await deleteLocalMeal(profileId, id);
     setData((c) => (c ? {...c, meals: c.meals.filter((m) => m.id !== id)} : c));
   };
   const handleAddGrocery = async (name: string, category: string) => {
-    const res = await apiJson<{item: {id: number; name: string; category: string; checked: boolean}}>('/api/grocery', {
-      method: 'POST',
-      body: JSON.stringify({name, category}),
-    });
-    setData((c) => (c ? {...c, groceryItems: [...c.groceryItems, res.item]} : c));
+    if (!profileId) return;
+    const item = await addLocalGrocery(profileId, name, category);
+    setData((c) => (c ? {...c, groceryItems: [...c.groceryItems, item]} : c));
   };
   const handleToggleGrocery = async (id: number, checked: boolean) => {
+    if (!profileId) return;
     setData((c) => (c ? {...c, groceryItems: c.groceryItems.map((g) => (g.id === id ? {...g, checked} : g))} : c));
-    await apiJson(`/api/grocery/${id}`, {method: 'PATCH', body: JSON.stringify({checked})});
+    await toggleLocalGrocery(profileId, id, checked);
   };
   const handleDeleteGrocery = async (id: number) => {
-    await apiJson(`/api/grocery/${id}`, {method: 'DELETE'});
+    if (!profileId) return;
+    await deleteLocalGrocery(profileId, id);
     setData((c) => (c ? {...c, groceryItems: c.groceryItems.filter((g) => g.id !== id)} : c));
   };
 
-  // Finance
   const handleAddTransaction = async (payload: Omit<Transaction, 'id'>) => {
-    const res = await apiJson<{transaction: Transaction}>('/api/transactions', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    setData((c) => (c ? {...c, transactions: [res.transaction, ...c.transactions]} : c));
+    if (!profileId) return;
+    const transaction = await addLocalTransaction(profileId, payload);
+    setData((c) => (c ? {...c, transactions: [transaction, ...c.transactions]} : c));
     notify('Transaction saved.', 'success');
   };
   const handleDeleteTransaction = async (id: number) => {
-    await apiJson(`/api/transactions/${id}`, {method: 'DELETE'});
+    if (!profileId) return;
+    await deleteLocalTransaction(profileId, id);
     setData((c) => (c ? {...c, transactions: c.transactions.filter((t) => t.id !== id)} : c));
   };
   const handleUpdateBudget = async (category: string, limitCents: number) => {
-    const res = await apiJson<{budget: {id: number; category: string; limitCents: number}}>(
-      `/api/budgets/${encodeURIComponent(category)}`,
-      {method: 'PUT', body: JSON.stringify({limitCents})},
-    );
+    if (!profileId) return;
+    const budget = await saveLocalBudget(profileId, category, limitCents);
     setData((c) =>
-      c ? {...c, budgets: [...c.budgets.filter((b) => b.category !== category), res.budget]} : c,
+      c ? {...c, budgets: [...c.budgets.filter((b) => b.category !== category), budget]} : c,
     );
     notify(`${category} budget updated.`, 'success');
   };
 
-  // Notes & Lists
   const handleCreateNote = async (payload: Omit<PersonalNote, 'id' | 'updatedAt'>) => {
-    const res = await apiJson<{note: PersonalNote}>('/api/notes', {method: 'POST', body: JSON.stringify(payload)});
-    setData((c) => (c ? {...c, notes: [res.note, ...c.notes]} : c));
+    if (!profileId) return;
+    const note = await createLocalNote(profileId, payload);
+    setData((c) => (c ? {...c, notes: [note, ...c.notes]} : c));
     notify('Page saved.', 'success');
   };
   const handleUpdateNote = async (id: number, patch: Partial<Omit<PersonalNote, 'id' | 'updatedAt'>>) => {
-    const res = await apiJson<{note: PersonalNote}>(`/api/notes/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    });
-    setData((c) => (c ? {...c, notes: c.notes.map((n) => (n.id === id ? res.note : n))} : c));
+    if (!profileId) return;
+    const note = await updateLocalNote(profileId, id, patch);
+    if (note) {
+      setData((c) => (c ? {...c, notes: c.notes.map((n) => (n.id === id ? note : n))} : c));
+    }
   };
   const handleDeleteNote = async (id: number) => {
-    await apiJson(`/api/notes/${id}`, {method: 'DELETE'});
+    if (!profileId) return;
+    await deleteLocalNote(profileId, id);
     setData((c) => (c ? {...c, notes: c.notes.filter((n) => n.id !== id)} : c));
   };
 
-  // Focus sessions
   const handleCompleteFocus = async (minutes: number, label: string) => {
-    const res = await apiJson<{session: {id: number; date: string; minutes: number; label: string; completedAt: string}}>(
-      '/api/focus',
-      {method: 'POST', body: JSON.stringify({date: selectedDate, minutes, label})},
-    );
-    setData((c) => (c ? {...c, focusSessions: [res.session, ...c.focusSessions]} : c));
+    if (!profileId) return;
+    const session = await addLocalFocusSession(profileId, selectedDate, minutes, label);
+    setData((c) => (c ? {...c, focusSessions: [session, ...c.focusSessions]} : c));
     notify(`Logged ${minutes} min focus session.`, 'success');
   };
 
-  // My Ibadah handlers
+  // My Ibadah handlers (100% local IndexedDB persistence)
   const handleUpdateIbadahSettings = async (patch: Partial<IbadahSettings>) => {
-    const res = await apiJson<{settings: IbadahSettings}>('/api/ibadah/settings', {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    });
-    setData((c) => (c ? {...c, ibadahSettings: res.settings} : c));
+    if (!profileId) return;
+    const settings = await updateLocalIbadahSettings(profileId, patch);
+    setData((c) => (c ? {...c, ibadahSettings: settings} : c));
   };
 
   const handleTogglePrayer = async (date: string, prayerKey: PrayerKey, completed: boolean, onTime = true) => {
+    if (!profileId) return;
     setData((c) => {
       if (!c) return c;
       const others = c.prayerLogs.filter((l) => !(l.date === date && l.prayerKey === prayerKey));
       return {...c, prayerLogs: [{id: -Date.now(), date, prayerKey, completed, onTime}, ...others]};
     });
     try {
-      const res = await apiJson<{prayerLog: PrayerLog}>('/api/ibadah/prayers', {
-        method: 'PUT',
-        body: JSON.stringify({date, prayerKey, completed, onTime}),
-      });
+      const prayerLog = await upsertLocalPrayerLog(profileId, date, prayerKey, completed, onTime);
       setData((c) => {
         if (!c) return c;
         const others = c.prayerLogs.filter((l) => !(l.date === date && l.prayerKey === prayerKey));
-        return {...c, prayerLogs: [res.prayerLog, ...others]};
+        return {...c, prayerLogs: [prayerLog, ...others]};
       });
-    } catch {
-      notify('Could not save prayer status.', 'error');
-      void fetchBootstrap();
+    } catch (err) {
+      handleStorageError(err, 'Could not save prayer status.');
+      if (activeProfile) void loadProfileData(activeProfile);
     }
   };
 
   const handleAddQuranReading = async (payload: Omit<QuranReading, 'id' | 'createdAt'>) => {
-    const res = await apiJson<{reading: QuranReading}>('/api/ibadah/quran', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    setData((c) => (c ? {...c, quranReadings: [res.reading, ...c.quranReadings]} : c));
+    if (!profileId) return;
+    const reading = await addLocalQuranReading(profileId, payload);
+    setData((c) => (c ? {...c, quranReadings: [reading, ...c.quranReadings]} : c));
   };
 
   const handleDeleteQuranReading = async (id: number) => {
-    await apiJson(`/api/ibadah/quran/${id}`, {method: 'DELETE'});
+    if (!profileId) return;
+    await deleteLocalQuranReading(profileId, id);
     setData((c) => (c ? {...c, quranReadings: c.quranReadings.filter((r) => r.id !== id)} : c));
   };
 
   const handleAddBookmark = async (payload: Omit<QuranBookmark, 'id' | 'createdAt'>) => {
-    const res = await apiJson<{bookmark: QuranBookmark}>('/api/ibadah/bookmarks', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    setData((c) => (c ? {...c, quranBookmarks: [res.bookmark, ...c.quranBookmarks]} : c));
+    if (!profileId) return;
+    const bookmark = await addLocalQuranBookmark(profileId, payload);
+    setData((c) => (c ? {...c, quranBookmarks: [bookmark, ...c.quranBookmarks]} : c));
   };
 
   const handleDeleteBookmark = async (id: number) => {
-    await apiJson(`/api/ibadah/bookmarks/${id}`, {method: 'DELETE'});
+    if (!profileId) return;
+    await deleteLocalQuranBookmark(profileId, id);
     setData((c) => (c ? {...c, quranBookmarks: c.quranBookmarks.filter((b) => b.id !== id)} : c));
   };
 
@@ -1079,27 +1184,23 @@ export default function App() {
     count: number,
     completed: boolean,
   ) => {
+    if (!profileId) return;
     setData((c) => {
       if (!c) return c;
       const others = c.adhkarLogs.filter((a) => !(a.date === date && a.dhikrId === dhikrId));
       return {...c, adhkarLogs: [{id: -Date.now(), date, dhikrId, category, count, completed}, ...others]};
     });
-    const res = await apiJson<{adhkarLog: AdhkarLog}>('/api/ibadah/adhkar', {
-      method: 'PUT',
-      body: JSON.stringify({date, dhikrId, category, count, completed}),
-    });
+    const adhkarLog = await upsertLocalAdhkarLog(profileId, {date, dhikrId, category, count, completed});
     setData((c) => {
       if (!c) return c;
       const others = c.adhkarLogs.filter((a) => !(a.date === date && a.dhikrId === dhikrId));
-      return {...c, adhkarLogs: [res.adhkarLog, ...others]};
+      return {...c, adhkarLogs: [adhkarLog, ...others]};
     });
   };
 
   const handleToggleAdhkarFavorite = async (dhikrId: string) => {
-    const res = await apiJson<{favorited: boolean; dhikrId: string}>('/api/ibadah/adhkar/favorite', {
-      method: 'POST',
-      body: JSON.stringify({dhikrId}),
-    });
+    if (!profileId) return;
+    const res = await toggleLocalAdhkarFavorite(profileId, dhikrId);
     setData((c) => {
       if (!c) return c;
       const next = res.favorited
@@ -1110,48 +1211,47 @@ export default function App() {
   };
 
   const handleAddPersonalDua = async (payload: Omit<PersonalDua, 'id' | 'createdAt' | 'updatedAt'>) => {
-    const res = await apiJson<{dua: PersonalDua}>('/api/ibadah/duas', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    setData((c) => (c ? {...c, personalDuas: [res.dua, ...c.personalDuas]} : c));
+    if (!profileId) return;
+    const dua = await addLocalPersonalDua(profileId, payload);
+    setData((c) => (c ? {...c, personalDuas: [dua, ...c.personalDuas]} : c));
   };
 
   const handleTogglePersonalDuaFavorite = async (dua: PersonalDua) => {
-    const res = await apiJson<{dua: PersonalDua}>(`/api/ibadah/duas/${dua.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({isFavorite: !dua.isFavorite}),
-    });
-    setData((c) => (c ? {...c, personalDuas: c.personalDuas.map((d) => (d.id === dua.id ? res.dua : d))} : c));
+    if (!profileId) return;
+    const updated = await toggleLocalPersonalDuaFavorite(profileId, dua.id, !dua.isFavorite);
+    if (updated) {
+      setData((c) => (c ? {...c, personalDuas: c.personalDuas.map((d) => (d.id === dua.id ? updated : d))} : c));
+    }
   };
 
   const handleDeletePersonalDua = async (id: number) => {
-    await apiJson(`/api/ibadah/duas/${id}`, {method: 'DELETE'});
+    if (!profileId) return;
+    await deleteLocalPersonalDua(profileId, id);
     setData((c) => (c ? {...c, personalDuas: c.personalDuas.filter((d) => d.id !== id)} : c));
   };
 
   const handleSaveIbadahReflection = async (date: string, content: string) => {
-    const res = await apiJson<{reflection: IbadahReflection}>(`/api/ibadah/reflection/${date}`, {
-      method: 'PUT',
-      body: JSON.stringify({content}),
-    });
+    if (!profileId) return;
+    const reflection = await saveLocalIbadahReflection(profileId, date, content);
     setData((c) => {
       if (!c) return c;
       const others = c.ibadahReflections.filter((r) => r.date !== date);
-      return {...c, ibadahReflections: [res.reflection, ...others]};
+      return {...c, ibadahReflections: [reflection, ...others]};
     });
   };
 
-  // Data reset / seed
   const handleClearData = async () => {
-    await apiJson('/api/data/clear', {method: 'POST'});
-    await fetchBootstrap();
+    if (!profileId || !activeProfile) return;
+    await clearProfileData(profileId);
+    await loadProfileData(activeProfile);
     notify('All planner entries cleared. Welcome to a fresh start.', 'success');
   };
 
   const handleRestoreSample = async () => {
-    await apiJson('/api/data/seed', {method: 'POST'});
-    await fetchBootstrap();
+    if (!profileId || !activeProfile) return;
+    await clearProfileData(profileId);
+    await seedProfileStarterData(profileId);
+    await loadProfileData(activeProfile);
     notify('Gentle starter examples restored.', 'success');
   };
 
@@ -1164,8 +1264,8 @@ export default function App() {
   const activeLang: LanguageMode = data?.preferences.languageMode ?? 'mixed';
   langModeRef.current = activeLang;
 
-  // Auth / Loading states
-  if (!authReady) {
+  // Startup loading (brief IndexedDB open, zero network wait)
+  if (!localReady) {
     return (
       <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)]">
         <div className="flex flex-col items-center gap-3">
@@ -1178,7 +1278,8 @@ export default function App() {
     );
   }
 
-  if (!currentUser) {
+  // Optional Cloud Sign-In Overlay (opened strictly from Settings or /reset-password)
+  if (authModalOpen) {
     return (
       <LanguageProvider mode={activeLang} onChangeMode={() => {}}>
         <SignInScreen
@@ -1194,21 +1295,27 @@ export default function App() {
           onClearError={() => setAuthError(null)}
           isDark={isDark}
           onToggleTheme={toggleQuickTheme}
+          onClose={() => {
+            setAuthModalOpen(false);
+            setAuthError(null);
+            if (resetToken) handleClearResetToken();
+          }}
         />
       </LanguageProvider>
     );
   }
 
-  if (loadingData && !data) {
+  // Local profile PIN Lock Screen (only when that profile explicitly enables PIN protection)
+  if (activeProfile && isProfileLocked) {
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)]">
-        <div className="flex flex-col items-center gap-3">
-          <YoumiLogo size={48} />
-          <p className="text-sm font-medium text-[var(--text-secondary)]">
-            {activeLang === 'ar' ? 'جارٍ تجهيز مخططك...' : 'Preparing your planner...'}
-          </p>
-        </div>
-      </div>
+      <LanguageProvider mode={activeLang} onChangeMode={() => {}}>
+        <ProfileLockScreen
+          profile={activeProfile}
+          otherProfiles={profiles.filter((p) => p.id !== activeProfile.id)}
+          onUnlock={handleUnlockActiveProfile}
+          onSwitchProfile={handleSwitchProfile}
+        />
+      </LanguageProvider>
     );
   }
 
@@ -1218,23 +1325,16 @@ export default function App() {
         <div className="youmi-surface max-w-md rounded-3xl p-8 text-center">
           <YoumiLogo size={44} />
           <h1 className="mt-4 text-xl font-bold text-[var(--text-primary)]">
-            {activeLang === 'ar' ? 'تعذر تحميل مساحتك' : "Couldn't load your space"}
+            {activeLang === 'ar' ? 'تعذر فتح التخزين المحلي' : "Couldn't open local storage"}
           </h1>
           <p className="mt-2 text-sm text-[var(--text-secondary)]">{loadError}</p>
           <div className="mt-6 flex justify-center gap-3">
             <button
               type="button"
-              onClick={() => void fetchBootstrap()}
+              onClick={() => activeProfile && void loadProfileData(activeProfile)}
               className="rounded-2xl bg-[var(--accent-lavender)] px-5 py-2.5 text-sm font-semibold text-white"
             >
               {activeLang === 'ar' ? 'إعادة المحاولة' : 'Try again'}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleSignOut()}
-              className="rounded-2xl border border-[var(--border-subtle)] px-4 py-2.5 text-sm font-medium text-[var(--text-primary)]"
-            >
-              {activeLang === 'ar' ? 'تسجيل الخروج' : 'Sign out'}
             </button>
           </div>
         </div>
@@ -1242,7 +1342,7 @@ export default function App() {
     );
   }
 
-  if (!data) return null;
+  if (!data || !activeProfile) return null;
 
   const selectedWaterLog = data.waterLogs.find((w) => w.date === selectedDate);
   const todayFocusMinutes = data.focusSessions
@@ -1256,94 +1356,28 @@ export default function App() {
       mode={langMode}
       onChangeMode={(next) => void updatePreferences({languageMode: next})}
     >
-    <div className="flex min-h-[100dvh] overflow-x-clip bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {/* Desktop Sidebar */}
-      <aside className="sticky top-0 hidden h-screen w-[264px] shrink-0 flex-col border-e border-[var(--border-subtle)] bg-[var(--bg-surface)]/85 px-4 py-5 backdrop-blur-md lg:flex">
-        {/* Brand */}
-        <button
-          type="button"
-          onClick={() => navigate('today')}
-          className="mb-5 flex cursor-pointer items-center gap-3 px-2 text-start"
-        >
-          <YoumiLogo size={36} />
-          <div>
-            <div className="text-lg font-bold leading-none tracking-tight text-[var(--text-primary)]">
-              {langMode === 'ar' ? 'يومي' : 'YOUMI'}
+      <div className="flex min-h-[100dvh] overflow-x-clip bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+        {/* Desktop Sidebar */}
+        <aside className="sticky top-0 hidden h-[100dvh] w-[264px] shrink-0 flex-col border-e border-[var(--border-subtle)] bg-[var(--bg-surface)]/85 px-4 py-5 backdrop-blur-md lg:flex">
+          <button
+            type="button"
+            onClick={() => navigate('today')}
+            className="mb-5 flex cursor-pointer items-center gap-3 px-2 text-start"
+          >
+            <YoumiLogo size={36} />
+            <div>
+              <div className="text-lg font-bold leading-none tracking-tight text-[var(--text-primary)]">
+                {langMode === 'ar' ? 'يومي' : 'YOUMI'}
+              </div>
+              <div className="font-hand mt-0.5 text-base leading-none text-[var(--text-muted)]">
+                {langMode === 'ar' ? 'يومك، بطريقتك.' : 'Your day, your way.'}
+              </div>
             </div>
-            <div className="font-hand mt-0.5 text-base leading-none text-[var(--text-muted)]">
-              {langMode === 'ar' ? 'يومك، بطريقتك.' : 'Your day, your way.'}
-            </div>
-          </div>
-        </button>
+          </button>
 
-        {/* Nav Groups */}
-        <nav className="flex-1 space-y-5 overflow-y-auto pe-1 no-scrollbar" aria-label={langMode === 'ar' ? 'التنقل الرئيسي' : 'Main navigation'}>
-          <div className="space-y-1">
-            {NAV_PRIMARY.map((item) => {
-              const Icon = item.icon;
-              const active = section === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => navigate(item.id)}
-                  className={`flex w-full cursor-pointer items-center gap-3 rounded-2xl px-3.5 py-2.5 text-[14px] leading-snug font-medium transition-colors ${
-                    active
-                      ? 'bg-[var(--bg-tint-lavender)] font-semibold text-[var(--text-primary)]'
-                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-soft)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <Icon className="h-4.5 w-4.5 shrink-0" />
-                  <span className="truncate py-0.5">{navText(item, langMode)}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div>
-            <p className="mb-2 px-3.5 text-xs leading-relaxed font-semibold text-[var(--text-muted)]">
-              {langMode === 'ar' ? 'الروحانية' : langMode === 'en' ? 'Faith' : 'Faith | العبادة'}
-            </p>
+          <nav className="flex-1 space-y-5 overflow-y-auto pe-1 no-scrollbar" aria-label={langMode === 'ar' ? 'التنقل الرئيسي' : 'Main navigation'}>
             <div className="space-y-1">
-              {NAV_SPIRITUAL.map((item) => {
-                const Icon = item.icon;
-                const active = section === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => navigate(item.id)}
-                    className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-[14px] leading-snug font-medium transition-colors ${
-                      active
-                        ? 'bg-[var(--bg-tint-lavender)] font-semibold text-[var(--text-primary)]'
-                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-soft)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    <span className="flex min-w-0 items-center gap-3">
-                      <Icon className="h-4.5 w-4.5 shrink-0" />
-                      <span className="truncate py-0.5">{navText(item, langMode)}</span>
-                    </span>
-                    {item.badge && (
-                      <span
-                        className={`shrink-0 rounded-full bg-[var(--bg-tint-lavender)] px-2 py-0.5 font-bold text-[var(--accent-lavender)] ${
-                          langMode === 'ar' ? 'text-[11px] leading-snug tracking-normal' : 'text-[10px] tracking-[0.12em]'
-                        }`}
-                      >
-                        {langMode === 'ar' ? 'قريبًا' : item.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div>
-            <p className="mb-2 px-3.5 text-xs leading-relaxed font-semibold text-[var(--text-muted)]">
-              {langMode === 'ar' ? 'الحياة' : langMode === 'en' ? 'Life' : 'Life | الحياة'}
-            </p>
-            <div className="space-y-1">
-              {NAV_LIFE.map((item) => {
+              {NAV_PRIMARY.map((item) => {
                 const Icon = item.icon;
                 const active = section === item.id;
                 return (
@@ -1363,413 +1397,29 @@ export default function App() {
                 );
               })}
             </div>
-          </div>
-        </nav>
 
-        {/* Sidebar Footer Controls */}
-        <div className="mt-4 space-y-2.5 border-t border-[var(--border-subtle)] pt-4">
-          <div className="flex justify-center">
-            <LanguageSwitcher
-              mode={langMode}
-              dark={isDark}
-              onChange={(next) => void updatePreferences({languageMode: next})}
-            />
-          </div>
-
-          <PWAInstallButton />
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={toggleQuickTheme}
-              className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-soft)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-tint-lavender)]"
-              aria-label={langMode === 'ar' ? 'تبديل الوضع الصباحي أو الليلي' : 'Toggle Morning or Night mode'}
-            >
-              {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-              <span>{isDark ? (langMode === 'ar' ? 'صباحي' : 'Morning') : (langMode === 'ar' ? 'ليلي' : 'Night')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('settings')}
-              className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-2xl border border-[var(--border-subtle)] transition-colors ${
-                section === 'settings'
-                  ? 'bg-[var(--bg-tint-lavender)] text-[var(--text-primary)]'
-                  : 'bg-[var(--bg-surface-soft)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-              aria-label={langMode === 'ar' ? 'الإعدادات' : 'Settings'}
-            >
-              <Settings className="h-4 w-4" />
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => navigate('settings')}
-            className="flex w-full items-center gap-2.5 rounded-2xl px-2 py-1.5 text-start transition-colors hover:bg-[var(--bg-surface-soft)]"
-          >
-            {data.user.photoUrl ? (
-              <img
-                src={data.user.photoUrl}
-                alt={data.user.displayName}
-                referrerPolicy="no-referrer"
-                className="h-8 w-8 shrink-0 rounded-xl object-cover"
-              />
-            ) : (
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--bg-tint-blush)] text-xs font-bold text-[var(--text-primary)]">
-                {(data.user.displayName[0] ?? 'Y').toUpperCase()}
-              </span>
-            )}
-            <div className="min-w-0">
-              <p className="truncate text-xs font-semibold text-[var(--text-primary)]">{data.user.displayName}</p>
-              <p className="truncate text-[11px] text-[var(--text-muted)]">
-                {langMode === 'ar' ? 'مساحتك الشخصية' : 'Personal space'}
+            <div>
+              <p className="mb-2 px-3.5 text-xs leading-relaxed font-semibold text-[var(--text-muted)]">
+                {langMode === 'ar' ? 'الروحانية' : langMode === 'en' ? 'Faith' : 'Faith | العبادة'}
               </p>
-            </div>
-          </button>
-        </div>
-      </aside>
-
-      {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Compact Mobile Top Header (52px) */}
-        <header className="pt-safe sticky top-0 z-30 flex min-h-[54px] items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/88 px-4 backdrop-blur-md lg:hidden">
-          <button
-            type="button"
-            onClick={() => navigate('today')}
-            className="flex items-center gap-2.5"
-          >
-            <YoumiLogo size={30} />
-            <span className="text-base font-bold tracking-tight text-[var(--text-primary)]">
-              {langMode === 'ar' ? 'يومي' : 'YOUMI'}
-            </span>
-          </button>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={toggleQuickTheme}
-              className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--bg-surface-soft)]"
-              aria-label={langMode === 'ar' ? 'تبديل المظهر' : 'Toggle theme'}
-            >
-              {isDark ? <Sun className="h-4.5 w-4.5" /> : <Moon className="h-4.5 w-4.5" />}
-            </button>
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--text-primary)] hover:bg-[var(--bg-surface-soft)]"
-              aria-label={langMode === 'ar' ? 'فتح القائمة' : 'Open menu'}
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-          </div>
-        </header>
-
-        {/* Active View Viewport */}
-        <main className="mx-auto w-full max-w-[1260px] flex-1 px-4 pt-5 pb-24 sm:px-6 lg:px-8 lg:pt-7 lg:pb-10">
-          {section === 'today' && (
-            <TodayView
-              todayIso={todayIso}
-              selectedDate={selectedDate}
-              onSelectDate={setSelectedDate}
-              preferences={data.preferences}
-              activeScene={activeScene}
-              onChangeScene={(timeOverride) => void updatePreferences({timeOverride})}
-              tasks={data.tasks}
-              events={data.events}
-              habits={data.habits}
-              habitLogs={data.habitLogs}
-              waterLog={selectedWaterLog}
-              focusSessions={data.focusSessions}
-              onToggleTask={(t) => void handleToggleTask(t)}
-              onOpenAddTask={() => {
-                setEditingTask(null);
-                setTaskModalOpen(true);
-              }}
-              onEditTask={(t) => {
-                setEditingTask(t);
-                setTaskModalOpen(true);
-              }}
-              onDeleteTask={(id) => void handleDeleteTask(id)}
-              onOpenAddEvent={() => {
-                setEditingEvent(null);
-                setEventModalOpen(true);
-              }}
-              onEditEvent={(ev) => {
-                setEditingEvent(ev);
-                setEventModalOpen(true);
-              }}
-              onDeleteEvent={(id) => void handleDeleteEvent(id)}
-              onOpenAddNote={() => setNoteModalOpen(true)}
-              onOpenFocus={() => setFocusModalOpen(true)}
-              onToggleHabit={(hid, d) => void handleToggleHabit(hid, d)}
-              onAddWater={() => void adjustWater(1)}
-              onRemoveWater={() => void adjustWater(-1)}
-              onUpdateWaterGoal={(ml) => void updatePreferences({waterGoalMl: ml})}
-              onNavigate={navigate}
-            />
-          )}
-
-          {section === 'calendar' && (
-            <CalendarView
-              todayIso={todayIso}
-              selectedDate={selectedDate}
-              onSelectDate={setSelectedDate}
-              events={data.events}
-              onAddEvent={() => {
-                setEditingEvent(null);
-                setEventModalOpen(true);
-              }}
-              onEditEvent={(ev) => {
-                setEditingEvent(ev);
-                setEventModalOpen(true);
-              }}
-              onDeleteEvent={(id) => void handleDeleteEvent(id)}
-            />
-          )}
-
-          {section === 'habits' && (
-            <HabitsOrchardView
-              todayIso={todayIso}
-              habits={data.habits}
-              habitLogs={data.habitLogs}
-              onToggleHabit={(hid, d) => void handleToggleHabit(hid, d)}
-              onCreateHabit={handleCreateHabit}
-              onUpdateHabit={handleUpdateHabit}
-              onDeleteHabit={handleDeleteHabit}
-            />
-          )}
-
-          {section === 'journal' && (
-            <JournalView
-              todayIso={todayIso}
-              entries={data.journalEntries}
-              notebooks={data.journalNotebooks}
-              pages={data.journalPages}
-              onCreateNotebook={handleCreateNotebook}
-              onUpdateNotebook={handleUpdateNotebook}
-              onDeleteNotebook={handleDeleteNotebook}
-              onSeedStarterNotebooks={handleSeedStarterNotebooks}
-              onCreatePage={handleCreatePage}
-              onUpdatePage={handleUpdatePage}
-              onDuplicatePage={handleDuplicatePage}
-              onReorderPages={handleReorderPages}
-              onDeletePage={handleDeletePage}
-              onDeleteEntry={handleDeleteJournal}
-              onNotify={notify}
-            />
-          )}
-
-          {section === 'ibadah' && (
-            <IbadahView
-              todayIso={todayIso}
-              settings={data.ibadahSettings}
-              prayerLogs={data.prayerLogs}
-              quranReadings={data.quranReadings}
-              quranBookmarks={data.quranBookmarks}
-              adhkarLogs={data.adhkarLogs}
-              adhkarFavorites={data.adhkarFavorites}
-              personalDuas={data.personalDuas}
-              reflections={data.ibadahReflections}
-              habits={data.habits}
-              habitLogs={data.habitLogs}
-              onUpdateSettings={handleUpdateIbadahSettings}
-              onTogglePrayer={handleTogglePrayer}
-              onAddQuranReading={handleAddQuranReading}
-              onDeleteQuranReading={handleDeleteQuranReading}
-              onAddBookmark={handleAddBookmark}
-              onDeleteBookmark={handleDeleteBookmark}
-              onUpdateAdhkar={handleUpdateAdhkar}
-              onToggleAdhkarFavorite={handleToggleAdhkarFavorite}
-              onAddPersonalDua={handleAddPersonalDua}
-              onTogglePersonalDuaFavorite={handleTogglePersonalDuaFavorite}
-              onDeletePersonalDua={handleDeletePersonalDua}
-              onSaveReflection={handleSaveIbadahReflection}
-              onToggleHabit={handleToggleHabit}
-              onCreateIbadahHabit={handleCreateHabit}
-              onNotify={notify}
-            />
-          )}
-
-          {section === 'ramadan' && <RamadanSoonView />}
-
-          {section === 'goals' && (
-            <GoalsView
-              goals={data.goals}
-              visionItems={data.visionItems}
-              onCreateGoal={handleCreateGoal}
-              onDeleteGoal={handleDeleteGoal}
-              onAddMilestone={handleAddMilestone}
-              onToggleMilestone={handleToggleMilestone}
-              onDeleteMilestone={handleDeleteMilestone}
-              onCreateVision={handleCreateVision}
-              onDeleteVision={handleDeleteVision}
-            />
-          )}
-
-          {section === 'wellness' && (
-            <WellnessSleepView
-              todayIso={todayIso}
-              wellnessLogs={data.wellnessLogs}
-              sleepLogs={data.sleepLogs}
-              onSaveWellness={handleSaveWellness}
-              onAddSleep={handleAddSleep}
-              onDeleteSleep={handleDeleteSleep}
-            />
-          )}
-
-          {section === 'fitness' && (
-            <FitnessView
-              todayIso={todayIso}
-              workouts={data.workouts}
-              onAddWorkout={handleAddWorkout}
-              onToggleWorkout={handleToggleWorkout}
-              onDeleteWorkout={handleDeleteWorkout}
-            />
-          )}
-
-          {section === 'nutrition' && (
-            <NutritionView
-              todayIso={todayIso}
-              meals={data.meals}
-              groceryItems={data.groceryItems}
-              onAddMeal={handleAddMeal}
-              onDeleteMeal={handleDeleteMeal}
-              onAddGrocery={handleAddGrocery}
-              onToggleGrocery={handleToggleGrocery}
-              onDeleteGrocery={handleDeleteGrocery}
-            />
-          )}
-
-          {section === 'finance' && (
-            <FinanceView
-              todayIso={todayIso}
-              transactions={data.transactions}
-              budgets={data.budgets}
-              onAddTransaction={handleAddTransaction}
-              onDeleteTransaction={handleDeleteTransaction}
-              onUpdateBudget={handleUpdateBudget}
-            />
-          )}
-
-          {section === 'notes' && (
-            <NotesView
-              notes={data.notes}
-              onCreateNote={handleCreateNote}
-              onUpdateNote={handleUpdateNote}
-              onDeleteNote={handleDeleteNote}
-            />
-          )}
-
-          {section === 'settings' && (
-            <SettingsView
-              user={data.user}
-              preferences={data.preferences}
-              onUpdatePreferences={updatePreferences}
-              onClearAllData={handleClearData}
-              onRestoreSampleData={handleRestoreSample}
-              onSignOut={handleSignOut}
-            />
-          )}
-        </main>
-
-        {/* Mobile Bottom Tab Bar (56px, total sticky mobile chrome ~110px <= 15% of 812px) */}
-        <nav
-          className="pb-safe fixed right-0 bottom-0 left-0 z-30 grid grid-cols-5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/92 backdrop-blur-md lg:hidden"
-          aria-label={langMode === 'ar' ? 'التنقل على الهاتف' : 'Mobile navigation'}
-        >
-          {NAV_PRIMARY.map((item) => {
-            const Icon = item.icon;
-            const active = section === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => navigate(item.id)}
-                className={`flex min-h-[60px] flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] leading-snug font-medium transition-colors ${
-                  active ? 'text-[var(--accent-lavender)]' : 'text-[var(--text-muted)]'
-                }`}
-              >
-                <Icon className="h-5 w-5" />
-                <span className="max-w-full truncate px-0.5">{langMode === 'ar' ? item.ar : item.en}</span>
-              </button>
-            );
-          })}
-        </nav>
-      </div>
-
-      {/* Mobile Drawer Menu for Life & Settings */}
-      {mobileMenuOpen && (
-        <div
-          className="fixed inset-0 z-50 flex justify-end bg-[#1D1626]/48 backdrop-blur-xs lg:hidden"
-          onClick={() => setMobileMenuOpen(false)}
-        >
-          <div
-            className="pt-safe pb-safe animate-fade-rise flex h-full w-72 flex-col bg-[var(--bg-surface)] p-5 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-5 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <YoumiLogo size={32} />
-                <span className="text-base font-bold text-[var(--text-primary)]">
-                  {langMode === 'ar' ? 'يومي' : 'YOUMI'}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--text-muted)] hover:bg-[var(--bg-surface-soft)]"
-                aria-label={langMode === 'ar' ? 'إغلاق القائمة' : 'Close menu'}
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="flex-1 space-y-5 overflow-y-auto">
-              <div className="flex justify-center pb-1">
-                <LanguageSwitcher
-                  mode={langMode}
-                  dark={isDark}
-                  onChange={(next) => void updatePreferences({languageMode: next})}
-                />
-              </div>
-
               <div className="space-y-1">
-                <p className="mb-1.5 px-3 text-xs leading-relaxed font-semibold text-[var(--text-muted)]">
-                  {langMode === 'ar' ? 'المخطط' : 'Planner'}
-                </p>
-                {NAV_PRIMARY.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => navigate(item.id)}
-                      className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-[14px] leading-relaxed font-medium ${
-                        section === item.id ? 'bg-[var(--bg-tint-lavender)] font-semibold' : 'text-[var(--text-secondary)]'
-                      }`}
-                    >
-                      <Icon className="h-4.5 w-4.5 shrink-0" /> {navText(item, langMode)}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="space-y-1">
-                <p className="mb-1.5 px-3 text-xs leading-relaxed font-semibold text-[var(--text-muted)]">
-                  {langMode === 'ar' ? 'الروحانية' : langMode === 'en' ? 'Faith' : 'Faith | العبادة'}
-                </p>
                 {NAV_SPIRITUAL.map((item) => {
                   const Icon = item.icon;
+                  const active = section === item.id;
                   return (
                     <button
                       key={item.id}
                       type="button"
                       onClick={() => navigate(item.id)}
-                      className={`flex w-full items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-[14px] leading-relaxed font-medium ${
-                        section === item.id ? 'bg-[var(--bg-tint-lavender)] font-semibold' : 'text-[var(--text-secondary)]'
+                      className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-[14px] leading-snug font-medium transition-colors ${
+                        active
+                          ? 'bg-[var(--bg-tint-lavender)] font-semibold text-[var(--text-primary)]'
+                          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-soft)] hover:text-[var(--text-primary)]'
                       }`}
                     >
-                      <span className="flex items-center gap-3">
-                        <Icon className="h-4.5 w-4.5 shrink-0" /> {navText(item, langMode)}
+                      <span className="flex min-w-0 items-center gap-3">
+                        <Icon className="h-4.5 w-4.5 shrink-0" />
+                        <span className="truncate py-0.5">{navText(item, langMode)}</span>
                       </span>
                       {item.badge && (
                         <span
@@ -1784,94 +1434,570 @@ export default function App() {
                   );
                 })}
               </div>
+            </div>
 
+            <div>
+              <p className="mb-2 px-3.5 text-xs leading-relaxed font-semibold text-[var(--text-muted)]">
+                {langMode === 'ar' ? 'الحياة' : langMode === 'en' ? 'Life' : 'Life | الحياة'}
+              </p>
               <div className="space-y-1">
-                <p className="mb-1.5 px-3 text-xs leading-relaxed font-semibold text-[var(--text-muted)]">
-                  {langMode === 'ar' ? 'الحياة' : langMode === 'en' ? 'Life' : 'Life | الحياة'}
-                </p>
                 {NAV_LIFE.map((item) => {
                   const Icon = item.icon;
+                  const active = section === item.id;
                   return (
                     <button
                       key={item.id}
                       type="button"
                       onClick={() => navigate(item.id)}
-                      className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-[14px] leading-relaxed font-medium ${
-                        section === item.id ? 'bg-[var(--bg-tint-lavender)] font-semibold' : 'text-[var(--text-secondary)]'
+                      className={`flex w-full cursor-pointer items-center gap-3 rounded-2xl px-3.5 py-2.5 text-[14px] leading-snug font-medium transition-colors ${
+                        active
+                          ? 'bg-[var(--bg-tint-lavender)] font-semibold text-[var(--text-primary)]'
+                          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-soft)] hover:text-[var(--text-primary)]'
                       }`}
                     >
-                      <Icon className="h-4.5 w-4.5" /> {navText(item, langMode)}
+                      <Icon className="h-4.5 w-4.5 shrink-0" />
+                      <span className="truncate py-0.5">{navText(item, langMode)}</span>
                     </button>
                   );
                 })}
               </div>
+            </div>
+          </nav>
 
-              <div className="border-t border-[var(--border-subtle)] pt-3 space-y-2">
+          {/* Sidebar Footer Controls */}
+          <div className="mt-4 space-y-2.5 border-t border-[var(--border-subtle)] pt-4">
+            <div className="flex justify-center">
+              <LanguageSwitcher
+                mode={langMode}
+                dark={isDark}
+                onChange={(next) => void updatePreferences({languageMode: next})}
+              />
+            </div>
+
+            <PWAInstallButton />
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleQuickTheme}
+                className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-soft)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-tint-lavender)]"
+                aria-label={langMode === 'ar' ? 'تبديل الوضع الصباحي أو الليلي' : 'Toggle Morning or Night mode'}
+              >
+                {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+                <span>{isDark ? (langMode === 'ar' ? 'صباحي' : 'Morning') : (langMode === 'ar' ? 'ليلي' : 'Night')}</span>
+              </button>
+              {activeProfile.pinEnabled && (
                 <button
                   type="button"
-                  onClick={() => navigate('settings')}
-                  className="flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium text-[var(--text-secondary)]"
+                  onClick={handleLockCurrentProfileNow}
+                  className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-soft)] text-[var(--text-secondary)] hover:text-[var(--accent-lavender)]"
+                  title={langMode === 'ar' ? 'قفل الملف الآن' : 'Lock profile'}
+                  aria-label={langMode === 'ar' ? 'قفل الملف' : 'Lock profile'}
                 >
-                  <Settings className="h-4.5 w-4.5" /> {langMode === 'ar' ? 'الإعدادات' : langMode === 'en' ? 'Settings' : 'Settings | الإعدادات'}
+                  <Lock className="h-4 w-4" />
                 </button>
-                <PWAInstallButton />
+              )}
+              <button
+                type="button"
+                onClick={() => navigate('settings')}
+                className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-2xl border border-[var(--border-subtle)] transition-colors ${
+                  section === 'settings'
+                    ? 'bg-[var(--bg-tint-lavender)] text-[var(--text-primary)]'
+                    : 'bg-[var(--bg-surface-soft)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+                aria-label={langMode === 'ar' ? 'الإعدادات' : 'Settings'}
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => navigate('settings')}
+              className="flex w-full items-center gap-2.5 rounded-2xl px-2 py-1.5 text-start transition-colors hover:bg-[var(--bg-surface-soft)]"
+            >
+              <span
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-xs font-bold text-white"
+                style={{backgroundColor: activeProfile.avatarColor}}
+              >
+                {(activeProfile.displayName[0] ?? 'Y').toUpperCase()}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                  {activeProfile.displayName}
+                </p>
+                <p className="truncate text-[11px] text-[var(--text-muted)]">
+                  {cloudUser
+                    ? langMode === 'ar' ? 'نسخة سحابية متاحة' : 'Cloud backup linked'
+                    : langMode === 'ar' ? 'محفوظ على جهازك' : 'Saved on this device'}
+                </p>
+              </div>
+            </button>
+          </div>
+        </aside>
+
+        {/* Main Content Area */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="pt-safe px-safe sticky top-0 z-30 flex min-h-[54px] items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/88 px-4 backdrop-blur-md lg:hidden">
+            <button
+              type="button"
+              onClick={() => navigate('today')}
+              className="flex items-center gap-2.5"
+            >
+              <YoumiLogo size={30} />
+              <span className="text-base font-bold tracking-tight text-[var(--text-primary)]">
+                {langMode === 'ar' ? 'يومي' : 'YOUMI'}
+              </span>
+            </button>
+            <div className="flex items-center gap-1.5">
+              {activeProfile.pinEnabled && (
+                <button
+                  type="button"
+                  onClick={handleLockCurrentProfileNow}
+                  className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--bg-surface-soft)]"
+                  aria-label={langMode === 'ar' ? 'قفل الملف' : 'Lock profile'}
+                >
+                  <Lock className="h-4 w-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={toggleQuickTheme}
+                className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--bg-surface-soft)]"
+                aria-label={langMode === 'ar' ? 'تبديل المظهر' : 'Toggle theme'}
+              >
+                {isDark ? <Sun className="h-4.5 w-4.5" /> : <Moon className="h-4.5 w-4.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--text-primary)] hover:bg-[var(--bg-surface-soft)]"
+                aria-label={langMode === 'ar' ? 'فتح القائمة' : 'Open menu'}
+              >
+                <Menu className="h-5 w-5" />
+              </button>
+            </div>
+          </header>
+
+          <main className="mx-auto w-full max-w-[1260px] flex-1 px-4 pt-5 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] sm:px-6 lg:px-8 lg:pt-7 lg:pb-10">
+            {section === 'today' && (
+              <TodayView
+                todayIso={todayIso}
+                selectedDate={selectedDate}
+                onSelectDate={setSelectedDate}
+                preferences={data.preferences}
+                activeScene={activeScene}
+                onChangeScene={(timeOverride) => void updatePreferences({timeOverride})}
+                tasks={data.tasks}
+                events={data.events}
+                habits={data.habits}
+                habitLogs={data.habitLogs}
+                waterLog={selectedWaterLog}
+                focusSessions={data.focusSessions}
+                onToggleTask={(t) => void handleToggleTask(t)}
+                onOpenAddTask={() => {
+                  setEditingTask(null);
+                  setTaskModalOpen(true);
+                }}
+                onEditTask={(t) => {
+                  setEditingTask(t);
+                  setTaskModalOpen(true);
+                }}
+                onDeleteTask={(id) => void handleDeleteTask(id)}
+                onOpenAddEvent={() => {
+                  setEditingEvent(null);
+                  setEventModalOpen(true);
+                }}
+                onEditEvent={(ev) => {
+                  setEditingEvent(ev);
+                  setEventModalOpen(true);
+                }}
+                onDeleteEvent={(id) => void handleDeleteEvent(id)}
+                onOpenAddNote={() => setNoteModalOpen(true)}
+                onOpenFocus={() => setFocusModalOpen(true)}
+                onToggleHabit={(hid, d) => void handleToggleHabit(hid, d)}
+                onAddWater={() => void adjustWater(1)}
+                onRemoveWater={() => void adjustWater(-1)}
+                onUpdateWaterGoal={(ml) => void updatePreferences({waterGoalMl: ml})}
+                onNavigate={navigate}
+              />
+            )}
+
+            {section === 'calendar' && (
+              <CalendarView
+                todayIso={todayIso}
+                selectedDate={selectedDate}
+                onSelectDate={setSelectedDate}
+                events={data.events}
+                onAddEvent={() => {
+                  setEditingEvent(null);
+                  setEventModalOpen(true);
+                }}
+                onEditEvent={(ev) => {
+                  setEditingEvent(ev);
+                  setEventModalOpen(true);
+                }}
+                onDeleteEvent={(id) => void handleDeleteEvent(id)}
+              />
+            )}
+
+            {section === 'habits' && (
+              <HabitsOrchardView
+                todayIso={todayIso}
+                habits={data.habits}
+                habitLogs={data.habitLogs}
+                onToggleHabit={(hid, d) => void handleToggleHabit(hid, d)}
+                onCreateHabit={handleCreateHabit}
+                onUpdateHabit={handleUpdateHabit}
+                onDeleteHabit={handleDeleteHabit}
+              />
+            )}
+
+            {section === 'journal' && (
+              <JournalView
+                todayIso={todayIso}
+                entries={data.journalEntries}
+                notebooks={data.journalNotebooks}
+                pages={data.journalPages}
+                onCreateNotebook={handleCreateNotebook}
+                onUpdateNotebook={handleUpdateNotebook}
+                onDeleteNotebook={handleDeleteNotebook}
+                onSeedStarterNotebooks={handleSeedStarterNotebooks}
+                onCreatePage={handleCreatePage}
+                onUpdatePage={handleUpdatePage}
+                onDuplicatePage={handleDuplicatePage}
+                onReorderPages={handleReorderPages}
+                onDeletePage={handleDeletePage}
+                onDeleteEntry={handleDeleteJournal}
+                onNotify={notify}
+              />
+            )}
+
+            {section === 'ibadah' && (
+              <IbadahView
+                todayIso={todayIso}
+                settings={data.ibadahSettings}
+                prayerLogs={data.prayerLogs}
+                quranReadings={data.quranReadings}
+                quranBookmarks={data.quranBookmarks}
+                adhkarLogs={data.adhkarLogs}
+                adhkarFavorites={data.adhkarFavorites}
+                personalDuas={data.personalDuas}
+                reflections={data.ibadahReflections}
+                habits={data.habits}
+                habitLogs={data.habitLogs}
+                onUpdateSettings={handleUpdateIbadahSettings}
+                onTogglePrayer={handleTogglePrayer}
+                onAddQuranReading={handleAddQuranReading}
+                onDeleteQuranReading={handleDeleteQuranReading}
+                onAddBookmark={handleAddBookmark}
+                onDeleteBookmark={handleDeleteBookmark}
+                onUpdateAdhkar={handleUpdateAdhkar}
+                onToggleAdhkarFavorite={handleToggleAdhkarFavorite}
+                onAddPersonalDua={handleAddPersonalDua}
+                onTogglePersonalDuaFavorite={handleTogglePersonalDuaFavorite}
+                onDeletePersonalDua={handleDeletePersonalDua}
+                onSaveReflection={handleSaveIbadahReflection}
+                onToggleHabit={handleToggleHabit}
+                onCreateIbadahHabit={handleCreateHabit}
+                onNotify={notify}
+              />
+            )}
+
+            {section === 'ramadan' && <RamadanSoonView />}
+
+            {section === 'goals' && (
+              <GoalsView
+                goals={data.goals}
+                visionItems={data.visionItems}
+                onCreateGoal={handleCreateGoal}
+                onDeleteGoal={handleDeleteGoal}
+                onAddMilestone={handleAddMilestone}
+                onToggleMilestone={handleToggleMilestone}
+                onDeleteMilestone={handleDeleteMilestone}
+                onCreateVision={handleCreateVision}
+                onDeleteVision={handleDeleteVision}
+              />
+            )}
+
+            {section === 'wellness' && (
+              <WellnessSleepView
+                todayIso={todayIso}
+                wellnessLogs={data.wellnessLogs}
+                sleepLogs={data.sleepLogs}
+                onSaveWellness={handleSaveWellness}
+                onAddSleep={handleAddSleep}
+                onDeleteSleep={handleDeleteSleep}
+              />
+            )}
+
+            {section === 'fitness' && (
+              <FitnessView
+                todayIso={todayIso}
+                workouts={data.workouts}
+                onAddWorkout={handleAddWorkout}
+                onToggleWorkout={handleToggleWorkout}
+                onDeleteWorkout={handleDeleteWorkout}
+              />
+            )}
+
+            {section === 'nutrition' && (
+              <NutritionView
+                todayIso={todayIso}
+                meals={data.meals}
+                groceryItems={data.groceryItems}
+                onAddMeal={handleAddMeal}
+                onDeleteMeal={handleDeleteMeal}
+                onAddGrocery={handleAddGrocery}
+                onToggleGrocery={handleToggleGrocery}
+                onDeleteGrocery={handleDeleteGrocery}
+              />
+            )}
+
+            {section === 'finance' && (
+              <FinanceView
+                todayIso={todayIso}
+                transactions={data.transactions}
+                budgets={data.budgets}
+                onAddTransaction={handleAddTransaction}
+                onDeleteTransaction={handleDeleteTransaction}
+                onUpdateBudget={handleUpdateBudget}
+              />
+            )}
+
+            {section === 'notes' && (
+              <NotesView
+                notes={data.notes}
+                onCreateNote={handleCreateNote}
+                onUpdateNote={handleUpdateNote}
+                onDeleteNote={handleDeleteNote}
+              />
+            )}
+
+            {section === 'settings' && (
+              <SettingsView
+                profiles={profiles}
+                activeProfile={activeProfile}
+                cloudUser={cloudUser}
+                syncState={syncState}
+                preferences={data.preferences}
+                onUpdatePreferences={updatePreferences}
+                onSwitchProfile={handleSwitchProfile}
+                onCreateProfile={handleCreateProfile}
+                onRenameProfile={handleRenameProfile}
+                onSetProfilePin={handleSetProfilePin}
+                onRemoveProfilePin={handleRemoveProfilePin}
+                onDeleteProfile={handleDeleteProfile}
+                onOpenAuthModal={() => setAuthModalOpen(true)}
+                onSyncNow={handleSyncNow}
+                onRestoreFromCloud={handleRestoreFromCloud}
+                onCloudSignOut={handleCloudSignOut}
+                onClearAllData={handleClearData}
+                onRestoreSampleData={handleRestoreSample}
+              />
+            )}
+          </main>
+
+          <nav
+            className="pb-safe px-safe fixed right-0 bottom-0 left-0 z-30 grid grid-cols-5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/92 backdrop-blur-md lg:hidden"
+            aria-label={langMode === 'ar' ? 'التنقل على الهاتف' : 'Mobile navigation'}
+          >
+            {NAV_PRIMARY.map((item) => {
+              const Icon = item.icon;
+              const active = section === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigate(item.id)}
+                  className={`flex min-h-[60px] min-w-0 flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] leading-snug font-medium transition-colors ${
+                    active ? 'text-[var(--accent-lavender)]' : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  <Icon className="h-5 w-5 shrink-0" />
+                  <span className="max-w-full truncate px-0.5">{langMode === 'ar' ? item.ar : item.en}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Mobile Drawer Menu */}
+        {mobileMenuOpen && (
+          <div
+            className="fixed inset-0 z-50 flex justify-end bg-[#1D1626]/48 backdrop-blur-xs lg:hidden"
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <div
+              className="pt-safe pb-safe animate-fade-rise flex h-full w-72 max-w-[85vw] flex-col bg-[var(--bg-surface)] p-5 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mb-5 flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <YoumiLogo size={32} />
+                  <span className="text-base font-bold text-[var(--text-primary)]">
+                    {langMode === 'ar' ? 'يومي' : 'YOUMI'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--text-muted)] hover:bg-[var(--bg-surface-soft)]"
+                  aria-label={langMode === 'ar' ? 'إغلاق القائمة' : 'Close menu'}
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <div className="flex-1 space-y-5 overflow-y-auto">
+                <div className="flex justify-center pb-1">
+                  <LanguageSwitcher
+                    mode={langMode}
+                    dark={isDark}
+                    onChange={(next) => void updatePreferences({languageMode: next})}
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <p className="mb-1.5 px-3 text-xs leading-relaxed font-semibold text-[var(--text-muted)]">
+                    {langMode === 'ar' ? 'المخطط' : 'Planner'}
+                  </p>
+                  {NAV_PRIMARY.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => navigate(item.id)}
+                        className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-[14px] leading-relaxed font-medium ${
+                          section === item.id ? 'bg-[var(--bg-tint-lavender)] font-semibold' : 'text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        <Icon className="h-4.5 w-4.5 shrink-0" /> {navText(item, langMode)}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-1">
+                  <p className="mb-1.5 px-3 text-xs leading-relaxed font-semibold text-[var(--text-muted)]">
+                    {langMode === 'ar' ? 'الروحانية' : langMode === 'en' ? 'Faith' : 'Faith | العبادة'}
+                  </p>
+                  {NAV_SPIRITUAL.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => navigate(item.id)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-[14px] leading-relaxed font-medium ${
+                          section === item.id ? 'bg-[var(--bg-tint-lavender)] font-semibold' : 'text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-3">
+                          <Icon className="h-4.5 w-4.5 shrink-0" /> {navText(item, langMode)}
+                        </span>
+                        {item.badge && (
+                          <span
+                            className={`shrink-0 rounded-full bg-[var(--bg-tint-lavender)] px-2 py-0.5 font-bold text-[var(--accent-lavender)] ${
+                              langMode === 'ar' ? 'text-[11px] leading-snug tracking-normal' : 'text-[10px] tracking-[0.12em]'
+                            }`}
+                          >
+                            {langMode === 'ar' ? 'قريبًا' : item.badge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-1">
+                  <p className="mb-1.5 px-3 text-xs leading-relaxed font-semibold text-[var(--text-muted)]">
+                    {langMode === 'ar' ? 'الحياة' : langMode === 'en' ? 'Life' : 'Life | الحياة'}
+                  </p>
+                  {NAV_LIFE.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => navigate(item.id)}
+                        className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-[14px] leading-relaxed font-medium ${
+                          section === item.id ? 'bg-[var(--bg-tint-lavender)] font-semibold' : 'text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        <Icon className="h-4.5 w-4.5 shrink-0" /> {navText(item, langMode)}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+                  <button
+                    type="button"
+                    onClick={() => navigate('settings')}
+                    className="flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium text-[var(--text-secondary)]"
+                  >
+                    <Settings className="h-4.5 w-4.5 shrink-0" /> {langMode === 'ar' ? 'الإعدادات' : langMode === 'en' ? 'Settings' : 'Settings | الإعدادات'}
+                  </button>
+                  <PWAInstallButton />
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Quick Action Modals */}
-      <TaskModal
-        open={taskModalOpen}
-        onClose={() => {
-          setTaskModalOpen(false);
-          setEditingTask(null);
-        }}
-        defaultDate={selectedDate}
-        initialTask={editingTask}
-        onSave={handleSaveTask}
-      />
+        {/* Quick Action Modals */}
+        <TaskModal
+          open={taskModalOpen}
+          onClose={() => {
+            setTaskModalOpen(false);
+            setEditingTask(null);
+          }}
+          defaultDate={selectedDate}
+          initialTask={editingTask}
+          onSave={handleSaveTask}
+        />
 
-      <EventModal
-        open={eventModalOpen}
-        onClose={() => {
-          setEventModalOpen(false);
-          setEditingEvent(null);
-        }}
-        defaultDate={selectedDate}
-        initialEvent={editingEvent}
-        onSave={handleSaveEvent}
-      />
+        <EventModal
+          open={eventModalOpen}
+          onClose={() => {
+            setEventModalOpen(false);
+            setEditingEvent(null);
+          }}
+          defaultDate={selectedDate}
+          initialEvent={editingEvent}
+          onSave={handleSaveEvent}
+        />
 
-      <QuickNoteModal
-        open={noteModalOpen}
-        onClose={() => setNoteModalOpen(false)}
-        onSave={async (title, content, folder) => {
-          await handleCreateNote({
-            title,
-            content,
-            folder,
-            kind: 'note',
-            checklist: [],
-            pinned: false,
-          });
-        }}
-      />
+        <QuickNoteModal
+          open={noteModalOpen}
+          onClose={() => setNoteModalOpen(false)}
+          onSave={async (title, content, folder) => {
+            await handleCreateNote({
+              title,
+              content,
+              folder,
+              kind: 'note',
+              checklist: [],
+              pinned: false,
+            });
+          }}
+        />
 
-      <FocusModal
-        open={focusModalOpen}
-        onClose={() => setFocusModalOpen(false)}
-        totalTodayMinutes={todayFocusMinutes}
-        onCompleteSession={handleCompleteFocus}
-      />
+        <FocusModal
+          open={focusModalOpen}
+          onClose={() => setFocusModalOpen(false)}
+          totalTodayMinutes={todayFocusMinutes}
+          onCompleteSession={handleCompleteFocus}
+        />
 
-      <OfflineIndicator />
-      <ToastContainer
-        toasts={toasts}
-        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
-      />
-    </div>
+        <OfflineIndicator />
+        <ToastContainer
+          toasts={toasts}
+          onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+        />
+      </div>
     </LanguageProvider>
   );
 }
