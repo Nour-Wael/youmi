@@ -416,7 +416,9 @@ export function TodayView({
               <div>
                 <p className="text-xs text-[var(--text-muted)]">{t('Habits bloomed', 'عادات أزهرت')}</p>
                 <p className="mt-1 text-2xl font-bold text-[var(--text-primary)] tabular-nums">
-                  {formatNumber(completedHabitsSet.size)}/{formatNumber(habits.length)}
+                  <span dir="ltr" className="inline-block">
+                    {formatNumber(completedHabitsSet.size)}/{formatNumber(habits.length)}
+                  </span>
                 </p>
                 <p className="text-xs text-[var(--text-secondary)]">{t('flowers open', 'زهور متفتحة')}</p>
               </div>

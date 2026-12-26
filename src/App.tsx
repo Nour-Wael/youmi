@@ -1,4 +1,5 @@
 import {
+  Bell,
   BookHeart,
   Calendar,
   Dumbbell,
@@ -23,7 +24,7 @@ import {YoumiLogo} from './components/BotanicalSVGs.tsx';
 import {FocusModal} from './components/FocusModal.tsx';
 import {JOURNAL_TEMPLATES} from './components/journal/JournalTemplates.ts';
 import {ProfileLockScreen} from './components/ProfileLockScreen.tsx';
-import {OfflineIndicator, PWAInstallButton} from './components/PWAWidgets.tsx';
+import {OfflineIndicator, PWAInstallButton, PWAUpdateBanner} from './components/PWAWidgets.tsx';
 import {EventModal, QuickNoteModal, TaskModal} from './components/QuickModals.tsx';
 import {SignInScreen} from './components/SignInScreen.tsx';
 import {ToastContainer, type ToastItem} from './components/ui/Modal.tsx';
@@ -38,6 +39,7 @@ import {NotesView} from './components/views/NotesView.tsx';
 import {NutritionView} from './components/views/NutritionView.tsx';
 import {RamadanSoonView} from './components/views/RamadanSoonView.tsx';
 import {SettingsView} from './components/views/SettingsView.tsx';
+import {SpiritualCompanionView} from './components/views/SpiritualCompanionView.tsx';
 import {TodayView} from './components/views/TodayView.tsx';
 import {WellnessSleepView} from './components/views/WellnessSleepView.tsx';
 import {
@@ -57,8 +59,15 @@ import {
   syncLocalProfileToCloud,
 } from './lib/cloudSync.ts';
 import {detectTimeOfDay, isNightHour, toIsoDate} from './lib/dateUtils.ts';
-import {LanguageProvider, LanguageSwitcher} from './lib/i18n.tsx';
+import {
+  applyDocumentDirection,
+  LanguageProvider,
+  LanguageSwitcher,
+  normalizeLanguageMode,
+  readSavedLanguageMode,
+} from './lib/i18n.tsx';
 import type {SyncStateRecord} from './lib/localDb.ts';
+import {pickRandomHabitEncouragement} from './lib/spiritualCompanion.ts';
 import {
   addLocalFocusSession,
   addLocalGrocery,
@@ -100,6 +109,7 @@ import {
   deleteLocalWorkout,
   duplicateLocalJournalPage,
   ensureActiveProfile,
+  getCompanionSettings,
   getProfileSyncState,
   listLocalProfiles,
   loadLocalBootstrap,
@@ -136,6 +146,8 @@ import {
 import type {
   AdhkarCategory,
   BootstrapPayload,
+  CompanionNotificationSettings,
+  CompanionTab,
   Goal,
   Habit,
   IbadahSettings,
@@ -179,6 +191,7 @@ const NAV_PRIMARY: NavItem[] = [
 
 const NAV_SPIRITUAL: NavItem[] = [
   {id: 'ibadah', en: 'My Ibadah', ar: 'عباداتي', icon: Sparkles},
+  {id: 'companion', en: 'Rouh Youmi', ar: 'روح يومي', icon: Bell},
   {id: 'ramadan', en: 'Ramadan', ar: 'رمضان', icon: MoonStar, badge: 'SOON'},
 ];
 
@@ -191,9 +204,7 @@ const NAV_LIFE: NavItem[] = [
 ];
 
 function navText(item: NavItem, mode: LanguageMode): string {
-  if (mode === 'ar') return item.ar;
-  if (mode === 'en') return item.en;
-  return `${item.en} | ${item.ar}`;
+  return mode === 'ar' ? item.ar : item.en;
 }
 
 export default function App() {
@@ -227,7 +238,40 @@ export default function App() {
   });
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const [section, setSection] = useState<NavSection>('today');
+  const [section, setSection] = useState<NavSection>(() => {
+    if (typeof window === 'undefined') return 'today';
+    const sec = new URLSearchParams(window.location.search).get('section');
+    const valid: NavSection[] = [
+      'today',
+      'calendar',
+      'habits',
+      'journal',
+      'ibadah',
+      'companion',
+      'ramadan',
+      'goals',
+      'wellness',
+      'fitness',
+      'nutrition',
+      'finance',
+      'notes',
+      'settings',
+    ];
+    return valid.includes(sec as NavSection) ? (sec as NavSection) : 'today';
+  });
+  const [companionTab, setCompanionTab] = useState<CompanionTab>(() => {
+    if (typeof window === 'undefined') return 'overview';
+    const tab = new URLSearchParams(window.location.search).get('tab');
+    return tab === 'adhkar' || tab === 'habits' || tab === 'settings' ? tab : 'overview';
+  });
+  const [companionAdhkarCat, setCompanionAdhkarCat] = useState<AdhkarCategory>(() => {
+    if (typeof window === 'undefined') return 'morning';
+    const cat = new URLSearchParams(window.location.search).get('adhkar');
+    return cat === 'morning' || cat === 'evening' || cat === 'after_prayer' || cat === 'sleep' || cat === 'daily_dua'
+      ? cat
+      : 'morning';
+  });
+  const companionSettingsRef = useRef<CompanionNotificationSettings | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const todayIso = useMemo(() => toIsoDate(new Date()), []);
   const [selectedDate, setSelectedDate] = useState(todayIso);
@@ -244,7 +288,7 @@ export default function App() {
   const [focusModalOpen, setFocusModalOpen] = useState(false);
 
   // Toasts
-  const langModeRef = useRef<LanguageMode>('mixed');
+  const langModeRef = useRef<LanguageMode>(readSavedLanguageMode());
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const notify = useCallback((message: string, tone: ToastItem['tone'] = 'info') => {
     const arMap: Record<string, string> = {
@@ -341,8 +385,21 @@ export default function App() {
         loadLocalBootstrap(profile.id),
         getProfileSyncState(profile.id),
       ]);
-      setData(snapshot);
+      const normalizedLang = normalizeLanguageMode(snapshot.preferences.languageMode);
+      langModeRef.current = normalizedLang;
+      applyDocumentDirection(normalizedLang);
+      setData({
+        ...snapshot,
+        preferences: {...snapshot.preferences, languageMode: normalizedLang},
+      });
       setSyncState(sState);
+      getCompanionSettings(profile.id, snapshot.ibadahSettings)
+        .then((cSettings) => {
+          companionSettingsRef.current = cSettings;
+        })
+        .catch(() => {
+          companionSettingsRef.current = null;
+        });
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to open your local YOUMI storage.');
     }
@@ -617,7 +674,14 @@ export default function App() {
   const updatePreferences = async (patch: Partial<Preferences>) => {
     if (!data || !profileId) return;
     const prev = data.preferences;
-    setData({...data, preferences: {...prev, ...patch}});
+    const nextPatch: Partial<Preferences> = patch.languageMode
+      ? {...patch, languageMode: normalizeLanguageMode(patch.languageMode)}
+      : patch;
+    if (nextPatch.languageMode) {
+      langModeRef.current = nextPatch.languageMode;
+      applyDocumentDirection(nextPatch.languageMode);
+    }
+    setData({...data, preferences: {...prev, ...nextPatch}});
     try {
       const updated = await updateLocalPreferences(profileId, patch);
       setData((curr) => (curr ? {...curr, preferences: updated} : curr));
@@ -753,6 +817,12 @@ export default function App() {
               }
             : c,
         );
+        // Gentle encouragement when enabled in روح يومي
+        const encourageOn = companionSettingsRef.current?.habitEncourageOnComplete ?? true;
+        if (encourageOn && date === todayIso) {
+          const msg = pickRandomHabitEncouragement('complete');
+          notify(langModeRef.current === 'ar' ? msg.ar : msg.en, 'success');
+        }
       }
     } catch (err) {
       handleStorageError(err, 'Could not update habit.');
@@ -836,7 +906,7 @@ export default function App() {
 
   const handleUpdateNotebook = async (
     id: number,
-    patch: Partial<Pick<JournalNotebook, 'title' | 'description' | 'coverStyle' | 'coverColor' | 'ribbonColor'>>,
+    patch: Partial<Pick<JournalNotebook, 'title' | 'description' | 'coverStyle' | 'coverColor' | 'ribbonColor' | 'frontCover' | 'backCover'>>,
   ) => {
     if (!profileId) return;
     const updated = await updateLocalNotebook(profileId, id, patch);
@@ -851,7 +921,15 @@ export default function App() {
             }
           : c,
       );
-      notify('Notebook cover updated.', 'success');
+      const isMetadataUpdate =
+        patch.title !== undefined ||
+        patch.description !== undefined ||
+        patch.coverStyle !== undefined ||
+        patch.coverColor !== undefined ||
+        patch.ribbonColor !== undefined;
+      if (isMetadataUpdate) {
+        notify('Notebook cover updated.', 'success');
+      }
     }
   };
 
@@ -1261,13 +1339,19 @@ export default function App() {
     window.scrollTo({top: 0, behavior: 'smooth'});
   };
 
-  const activeLang: LanguageMode = data?.preferences.languageMode ?? 'mixed';
+  const activeLang: LanguageMode = normalizeLanguageMode(
+    data?.preferences.languageMode ?? readSavedLanguageMode(),
+  );
   langModeRef.current = activeLang;
 
   // Startup loading (brief IndexedDB open, zero network wait)
   if (!localReady) {
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)]">
+      <div
+        dir={activeLang === 'ar' ? 'rtl' : 'ltr'}
+        lang={activeLang === 'ar' ? 'ar' : 'en'}
+        className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)]"
+      >
         <div className="flex flex-col items-center gap-3">
           <YoumiLogo size={46} />
           <p className="text-sm font-medium text-[var(--text-muted)]">
@@ -1321,7 +1405,11 @@ export default function App() {
 
   if (loadError && !data) {
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)] px-4">
+      <div
+        dir={activeLang === 'ar' ? 'rtl' : 'ltr'}
+        lang={activeLang === 'ar' ? 'ar' : 'en'}
+        className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)] px-4"
+      >
         <div className="youmi-surface max-w-md rounded-3xl p-8 text-center">
           <YoumiLogo size={44} />
           <h1 className="mt-4 text-xl font-bold text-[var(--text-primary)]">
@@ -1349,14 +1437,18 @@ export default function App() {
     .filter((f) => f.date === selectedDate)
     .reduce((acc, f) => acc + f.minutes, 0);
 
-  const langMode: LanguageMode = data.preferences.languageMode ?? 'mixed';
+  const langMode: LanguageMode = normalizeLanguageMode(data.preferences.languageMode);
 
   return (
     <LanguageProvider
       mode={langMode}
       onChangeMode={(next) => void updatePreferences({languageMode: next})}
     >
-      <div className="flex min-h-[100dvh] overflow-x-clip bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      <div
+        dir={langMode === 'ar' ? 'rtl' : 'ltr'}
+        lang={langMode === 'ar' ? 'ar' : 'en'}
+        className="flex min-h-[100dvh] overflow-x-clip bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+      >
         {/* Desktop Sidebar */}
         <aside className="sticky top-0 hidden h-[100dvh] w-[264px] shrink-0 flex-col border-e border-[var(--border-subtle)] bg-[var(--bg-surface)]/85 px-4 py-5 backdrop-blur-md lg:flex">
           <button
@@ -1400,7 +1492,7 @@ export default function App() {
 
             <div>
               <p className="mb-2 px-3.5 text-xs leading-relaxed font-semibold text-[var(--text-muted)]">
-                {langMode === 'ar' ? 'الروحانية' : langMode === 'en' ? 'Faith' : 'Faith | العبادة'}
+                {langMode === 'ar' ? 'الروحانية' : 'Faith'}
               </p>
               <div className="space-y-1">
                 {NAV_SPIRITUAL.map((item) => {
@@ -1438,7 +1530,7 @@ export default function App() {
 
             <div>
               <p className="mb-2 px-3.5 text-xs leading-relaxed font-semibold text-[var(--text-muted)]">
-                {langMode === 'ar' ? 'الحياة' : langMode === 'en' ? 'Life' : 'Life | الحياة'}
+                {langMode === 'ar' ? 'الحياة' : 'Life'}
               </p>
               <div className="space-y-1">
                 {NAV_LIFE.map((item) => {
@@ -1700,6 +1792,36 @@ export default function App() {
                 onSaveReflection={handleSaveIbadahReflection}
                 onToggleHabit={handleToggleHabit}
                 onCreateIbadahHabit={handleCreateHabit}
+                onOpenCompanion={() => {
+                  setCompanionTab('settings');
+                  navigate('companion');
+                }}
+                onNotify={notify}
+              />
+            )}
+
+            {section === 'companion' && (
+              <SpiritualCompanionView
+                profileId={profileId ?? activeProfile.id}
+                todayIso={todayIso}
+                initialTab={companionTab}
+                initialAdhkarCat={companionAdhkarCat}
+                ibadahSettings={data.ibadahSettings}
+                prayerLogs={data.prayerLogs}
+                adhkarLogs={data.adhkarLogs}
+                adhkarFavorites={data.adhkarFavorites}
+                habits={data.habits}
+                habitLogs={data.habitLogs}
+                onUpdateIbadahSettings={handleUpdateIbadahSettings}
+                onTogglePrayer={handleTogglePrayer}
+                onUpdateAdhkar={handleUpdateAdhkar}
+                onToggleAdhkarFavorite={handleToggleAdhkarFavorite}
+                onToggleHabit={handleToggleHabit}
+                onUpdateHabit={handleUpdateHabit}
+                onOpenIbadah={() => navigate('ibadah')}
+                onCompanionSettingsChanged={(next) => {
+                  companionSettingsRef.current = next;
+                }}
                 onNotify={notify}
               />
             )}
@@ -1794,12 +1916,16 @@ export default function App() {
                 onCloudSignOut={handleCloudSignOut}
                 onClearAllData={handleClearData}
                 onRestoreSampleData={handleRestoreSample}
+                onOpenCompanion={() => {
+                  setCompanionTab('settings');
+                  navigate('companion');
+                }}
               />
             )}
           </main>
 
           <nav
-            className="pb-safe px-safe fixed right-0 bottom-0 left-0 z-30 grid grid-cols-5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/92 backdrop-blur-md lg:hidden"
+            className="pb-safe px-safe fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/92 backdrop-blur-md lg:hidden"
             aria-label={langMode === 'ar' ? 'التنقل على الهاتف' : 'Mobile navigation'}
           >
             {NAV_PRIMARY.map((item) => {
@@ -1881,7 +2007,7 @@ export default function App() {
 
                 <div className="space-y-1">
                   <p className="mb-1.5 px-3 text-xs leading-relaxed font-semibold text-[var(--text-muted)]">
-                    {langMode === 'ar' ? 'الروحانية' : langMode === 'en' ? 'Faith' : 'Faith | العبادة'}
+                    {langMode === 'ar' ? 'الروحانية' : 'Faith'}
                   </p>
                   {NAV_SPIRITUAL.map((item) => {
                     const Icon = item.icon;
@@ -1913,7 +2039,7 @@ export default function App() {
 
                 <div className="space-y-1">
                   <p className="mb-1.5 px-3 text-xs leading-relaxed font-semibold text-[var(--text-muted)]">
-                    {langMode === 'ar' ? 'الحياة' : langMode === 'en' ? 'Life' : 'Life | الحياة'}
+                    {langMode === 'ar' ? 'الحياة' : 'Life'}
                   </p>
                   {NAV_LIFE.map((item) => {
                     const Icon = item.icon;
@@ -1938,7 +2064,7 @@ export default function App() {
                     onClick={() => navigate('settings')}
                     className="flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium text-[var(--text-secondary)]"
                   >
-                    <Settings className="h-4.5 w-4.5 shrink-0" /> {langMode === 'ar' ? 'الإعدادات' : langMode === 'en' ? 'Settings' : 'Settings | الإعدادات'}
+                    <Settings className="h-4.5 w-4.5 shrink-0" /> {langMode === 'ar' ? 'الإعدادات' : 'Settings'}
                   </button>
                   <PWAInstallButton />
                 </div>
@@ -1993,6 +2119,7 @@ export default function App() {
         />
 
         <OfflineIndicator />
+        <PWAUpdateBanner />
         <ToastContainer
           toasts={toasts}
           onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}

@@ -3,6 +3,8 @@ import type {
   AdhkarLog,
   BootstrapPayload,
   Budget,
+  CachedPrayerTimesRecord,
+  CompanionNotificationSettings,
   FocusSession,
   Goal,
   GoalMilestone,
@@ -56,6 +58,7 @@ import {
   verifyProfilePin,
 } from './profileCrypto.ts';
 import {buildStarterData, buildStarterNotebooks} from './starterSeed.ts';
+import {createDefaultCompanionSettings, detectBrowserTimezone} from './spiritualCompanion.ts';
 
 const ACTIVE_PROFILE_META_KEY = 'activeProfileId';
 
@@ -97,7 +100,7 @@ function defaultPreferences(greetingName: string): Preferences {
     waterGoalMl: 2000,
     glassSizeMl: 250,
     atmosphereLabel: 'Gentle breeze · Soft light',
-    languageMode: 'mixed',
+    languageMode: 'en',
     hasSeeded: true,
   };
 }
@@ -425,7 +428,7 @@ export async function loadLocalBootstrap(profileId: string): Promise<BootstrapPa
         waterGoalMl: storedPrefs.waterGoalMl,
         glassSizeMl: storedPrefs.glassSizeMl,
         atmosphereLabel: storedPrefs.atmosphereLabel,
-        languageMode: storedPrefs.languageMode ?? 'mixed',
+        languageMode: storedPrefs.languageMode === 'ar' ? 'ar' : 'en',
         hasSeeded: true,
       }
     : defaultPreferences(profile.displayName === 'My Space' ? 'Friend' : profile.displayName);
@@ -578,6 +581,7 @@ export async function updateLocalPreferences(
   const next: Preferences & {profileId: string} = {
     ...(current ?? defaultPreferences('Friend')),
     ...patch,
+    languageMode: (patch.languageMode ?? current?.languageMode) === 'ar' ? 'ar' : 'en',
     profileId,
     hasSeeded: true,
   };
@@ -730,7 +734,7 @@ export async function createLocalNotebook(
 export async function updateLocalNotebook(
   profileId: string,
   id: number,
-  patch: Partial<Pick<JournalNotebook, 'title' | 'description' | 'coverStyle' | 'coverColor' | 'ribbonColor'>>,
+  patch: Partial<Pick<JournalNotebook, 'title' | 'description' | 'coverStyle' | 'coverColor' | 'ribbonColor' | 'frontCover' | 'backCover'>>,
 ): Promise<JournalNotebook | null> {
   return patchScopedItem<JournalNotebook>('journal_notebooks', profileId, id, {
     ...patch,
@@ -1295,3 +1299,70 @@ export async function createProfileFromCloudBootstrap(
   const updated = await getLocalProfileRaw(profile.id);
   return toPublicProfile(updated!);
 }
+
+// ===== روح يومي | My Daily Spiritual Companion (Additive v2 Stores) =====
+
+export async function getCompanionSettings(
+  profileId: string,
+  fallbackIbadah?: IbadahSettings,
+): Promise<CompanionNotificationSettings> {
+  const stored = await getRaw<CompanionNotificationSettings & {profileId: string}>(
+    'companion_settings',
+    profileId,
+  );
+  if (!stored) {
+    const defaults = createDefaultCompanionSettings(fallbackIbadah);
+    await putRaw('companion_settings', {...defaults, profileId});
+    return defaults;
+  }
+  const {profileId: _pid, ...clean} = stored;
+  const defaults = createDefaultCompanionSettings(fallbackIbadah);
+  return {
+    ...defaults,
+    ...clean,
+    timezone: clean.timezone || detectBrowserTimezone(),
+    prayerToggles: {...defaults.prayerToggles, ...(clean.prayerToggles ?? {})},
+    motivationWindows: {...defaults.motivationWindows, ...(clean.motivationWindows ?? {})},
+    habitOverrides: clean.habitOverrides ?? {},
+    seenMotivationIds: Array.isArray(clean.seenMotivationIds) ? clean.seenMotivationIds : [],
+    soundEnabled: clean.soundEnabled ?? true,
+    soundId: clean.soundId ?? 'soft-chime',
+    soundVolume: typeof clean.soundVolume === 'number' ? Math.max(0.1, Math.min(1, clean.soundVolume)) : 0.65,
+    prayerSilent: clean.prayerSilent ?? false,
+    taskRemindersEnabled: clean.taskRemindersEnabled ?? true,
+    preferredName: typeof clean.preferredName === 'string' ? clean.preferredName : '',
+    personalizeNotifications: clean.personalizeNotifications ?? true,
+  };
+}
+
+export async function saveCompanionSettings(
+  profileId: string,
+  next: CompanionNotificationSettings,
+): Promise<CompanionNotificationSettings> {
+  const stamped: CompanionNotificationSettings = {
+    ...next,
+    updatedAt: new Date().toISOString(),
+  };
+  await putRaw('companion_settings', {...stamped, profileId});
+  return stamped;
+}
+
+export async function getCachedPrayerTimes(
+  profileId: string,
+): Promise<CachedPrayerTimesRecord | null> {
+  const stored = await getRaw<CachedPrayerTimesRecord & {profileId: string}>(
+    'prayer_times_cache',
+    profileId,
+  );
+  if (!stored) return null;
+  const {profileId: _pid, ...clean} = stored;
+  return clean;
+}
+
+export async function saveCachedPrayerTimes(
+  profileId: string,
+  record: CachedPrayerTimesRecord,
+): Promise<void> {
+  await putRaw('prayer_times_cache', {...record, profileId});
+}
+

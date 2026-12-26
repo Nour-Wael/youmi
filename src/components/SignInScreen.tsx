@@ -271,12 +271,13 @@ export function SignInScreen({
               </label>
               <input
                 type="email"
+                dir="ltr"
                 autoComplete="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="h-11 w-full rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-lavender)] focus:outline-none"
+                className="h-11 w-full rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3.5 text-start text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-lavender)] focus:outline-none"
               />
             </div>
           )}
@@ -300,6 +301,7 @@ export function SignInScreen({
               <div className="relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
+                  dir="ltr"
                   autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                   required
                   minLength={mode === 'login' ? 1 : 10}
@@ -307,7 +309,7 @@ export function SignInScreen({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={mode === 'login' ? '••••••••' : t('At least 10 characters', '10 أحرف على الأقل')}
-                  className="h-11 w-full rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] ps-3.5 pe-11 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-lavender)] focus:outline-none"
+                  className="h-11 w-full rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] ps-3.5 pe-11 text-start text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-lavender)] focus:outline-none"
                 />
                 <button
                   type="button"
@@ -328,6 +330,7 @@ export function SignInScreen({
               </label>
               <input
                 type={showPassword ? 'text' : 'password'}
+                dir="ltr"
                 autoComplete="new-password"
                 required
                 minLength={10}
@@ -335,7 +338,7 @@ export function SignInScreen({
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder={t('Repeat password', 'أعد كتابة كلمة المرور')}
-                className="h-11 w-full rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-lavender)] focus:outline-none"
+                className="h-11 w-full rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-surface)] px-3.5 text-start text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-lavender)] focus:outline-none"
               />
             </div>
           )}

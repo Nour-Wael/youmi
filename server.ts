@@ -2823,14 +2823,19 @@ async function startServer() {
           if (filePath.endsWith('manifest.webmanifest')) {
             res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
             res.setHeader('Cache-Control', 'no-cache');
-          } else if (filePath.endsWith('sw.js')) {
+          } else if (filePath.endsWith('sw.js') || filePath.endsWith('registerSW.js') || /workbox-[^/]+\.js$/.test(filePath)) {
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-            res.setHeader('Service-Worker-Allowed', '/');
+            if (filePath.endsWith('sw.js')) {
+              res.setHeader('Service-Worker-Allowed', '/');
+            }
+          } else if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           }
         },
       }),
     );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

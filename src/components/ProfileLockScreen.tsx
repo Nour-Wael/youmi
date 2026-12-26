@@ -71,6 +71,7 @@ export function ProfileLockScreen({
             <div className="relative">
               <input
                 type={showPin ? 'text' : 'password'}
+                dir="ltr"
                 inputMode="numeric"
                 pattern="[0-9]*"
                 autoComplete="off"

@@ -2,7 +2,7 @@
 // Every collection record is keyed by `${profileId}:${id}` AND indexed by `profileId`.
 
 export const DB_NAME = 'youmi_local_db';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 export const COLLECTION_STORES = [
   'tasks',
@@ -145,6 +145,13 @@ export function openLocalDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains('ibadah_settings')) {
         db.createObjectStore('ibadah_settings', {keyPath: 'profileId'});
+      }
+      // Additive v2 stores for روح يومي | My Daily Spiritual Companion
+      if (!db.objectStoreNames.contains('companion_settings')) {
+        db.createObjectStore('companion_settings', {keyPath: 'profileId'});
+      }
+      if (!db.objectStoreNames.contains('prayer_times_cache')) {
+        db.createObjectStore('prayer_times_cache', {keyPath: 'profileId'});
       }
       for (const storeName of COLLECTION_STORES) {
         if (!db.objectStoreNames.contains(storeName)) {
@@ -367,7 +374,16 @@ export async function clearProfileCollectionData(profileId: string): Promise<voi
 
 export async function wipeAllProfileRecords(profileId: string): Promise<void> {
   const db = await openLocalDb();
-  const stores = [...COLLECTION_STORES, 'preferences', 'ibadah_settings', 'sync_state', 'profiles', 'counters'];
+  const stores = [
+    ...COLLECTION_STORES,
+    'preferences',
+    'ibadah_settings',
+    'companion_settings',
+    'prayer_times_cache',
+    'sync_state',
+    'profiles',
+    'counters',
+  ];
   const tx = db.transaction(stores, 'readwrite');
   for (const storeName of COLLECTION_STORES) {
     const store = tx.objectStore(storeName);
@@ -379,6 +395,8 @@ export async function wipeAllProfileRecords(profileId: string): Promise<void> {
   }
   tx.objectStore('preferences').delete(profileId);
   tx.objectStore('ibadah_settings').delete(profileId);
+  tx.objectStore('companion_settings').delete(profileId);
+  tx.objectStore('prayer_times_cache').delete(profileId);
   tx.objectStore('sync_state').delete(profileId);
   tx.objectStore('profiles').delete(profileId);
   const countersStore = tx.objectStore('counters');

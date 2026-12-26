@@ -3,12 +3,31 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>YOUMI | يومي — Your day, your way.</title>
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('youmi_lang_mode');
+          if (mode === 'ar') {
+            document.documentElement.dir = 'rtl';
+            document.documentElement.lang = 'ar';
+            document.documentElement.dataset.lang = 'ar';
+            document.title = 'يومي — يومك، بطريقتك.';
+          } else {
+            document.documentElement.dir = 'ltr';
+            document.documentElement.lang = 'en';
+            document.documentElement.dataset.lang = 'en';
+            if (mode !== 'en') localStorage.setItem('youmi_lang_mode', 'en');
+            document.title = 'YOUMI — Your day, your way.';
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <title>YOUMI — Your day, your way.</title>
     <meta
       name="description"
       content="A calm personal daily planner with time-of-day nature scenes, animated water tracking, blooming flower habits, a growing orchard, calendar, journal, goals, and life organization."
     />
-    <meta property="og:title" content="YOUMI | يومي — Your day, your way." />
+    <meta property="og:title" content="YOUMI — Your day, your way." />
     <meta
       property="og:description"
       content="A calm personal daily planner designed to make organizing life joyful, restorative, and effortless."

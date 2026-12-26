@@ -380,8 +380,8 @@ export function buildStarterData(nextId: (store: string) => number): StarterData
     {id: nextId('habits'), name: 'Outside Walk', flowerType: 'chamomile', color: '#B8CEB2', frequency: 'daily', reminderTime: '13:00', description: 'Daylight, trees, and no headphones for part of it.', category: 'general', createdAt: now},
     {id: nextId('habits'), name: 'Gratitude Line', flowerType: 'lotus', color: '#E7B6C8', frequency: 'daily', reminderTime: '20:45', description: 'Write one small good moment from today.', category: 'general', createdAt: now},
     {id: nextId('habits'), name: 'Herbal Tea Break', flowerType: 'sunflower', color: '#E7C87E', frequency: 'weekdays', reminderTime: '15:30', description: 'A quiet pause away from the desk.', category: 'general', createdAt: now},
-    {id: nextId('habits'), name: 'Quran Reading | ورد القرآن', flowerType: 'lotus', color: '#B8CEB2', frequency: 'daily', reminderTime: '06:30', description: 'A peaceful daily portion of recitation and reflection.', category: 'ibadah', createdAt: now},
-    {id: nextId('habits'), name: 'Morning & Evening Adhkar | الأذكار', flowerType: 'lavender', color: '#A995D1', frequency: 'daily', reminderTime: '07:15', description: 'Gentle remembrance at the start and close of the day.', category: 'ibadah', createdAt: now},
+    {id: nextId('habits'), name: 'Quran Reading', flowerType: 'lotus', color: '#B8CEB2', frequency: 'daily', reminderTime: '06:30', description: 'A peaceful daily portion of recitation and reflection.', category: 'ibadah', createdAt: now},
+    {id: nextId('habits'), name: 'Morning & Evening Adhkar', flowerType: 'lavender', color: '#A995D1', frequency: 'daily', reminderTime: '07:15', description: 'Gentle remembrance at the start and close of the day.', category: 'ibadah', createdAt: now},
   ];
 
   const habitLogs: HabitLog[] = [];

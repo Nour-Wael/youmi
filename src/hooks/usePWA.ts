@@ -1,4 +1,13 @@
 import {useEffect, useState} from 'react';
+import {
+  applyPWAUpdate,
+  checkForPWAUpdate,
+  dismissUpdatePrompt,
+  getPWAUpdateSnapshot,
+  reopenUpdatePrompt,
+  subscribePWAUpdate,
+  type PWAUpdateSnapshot,
+} from '../lib/pwaUpdateManager.ts';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -85,3 +94,27 @@ export function useOnlineStatus() {
 
   return isOnline;
 }
+
+export function usePWAUpdate(): PWAUpdateSnapshot & {
+  applyUpdate: () => Promise<void>;
+  checkForUpdate: (manual?: boolean) => Promise<void>;
+  dismissPrompt: () => void;
+  reopenPrompt: () => void;
+} {
+  const [snapshot, setSnapshot] = useState<PWAUpdateSnapshot>(() => getPWAUpdateSnapshot());
+
+  useEffect(() => {
+    return subscribePWAUpdate(setSnapshot);
+  }, []);
+
+  return {
+    ...snapshot,
+    applyUpdate: applyPWAUpdate,
+    checkForUpdate: async (manual = true) => {
+      await checkForPWAUpdate(manual);
+    },
+    dismissPrompt: dismissUpdatePrompt,
+    reopenPrompt: reopenUpdatePrompt,
+  };
+}
+

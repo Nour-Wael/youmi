@@ -4,6 +4,7 @@ export type NavSection =
   | 'habits'
   | 'journal'
   | 'ibadah'
+  | 'companion'
   | 'ramadan'
   | 'goals'
   | 'wellness'
@@ -13,7 +14,7 @@ export type NavSection =
   | 'notes'
   | 'settings';
 
-export type LanguageMode = 'ar' | 'en' | 'mixed';
+export type LanguageMode = 'ar' | 'en';
 export type ThemeMode = 'morning' | 'night' | 'auto';
 export type TimeOfDay = 'dawn' | 'morning' | 'afternoon' | 'sunset' | 'night';
 export type FlowerType =
@@ -82,6 +83,7 @@ export interface Habit {
   flowerType: FlowerType;
   color: string;
   frequency: 'daily' | 'weekdays' | 'weekends' | 'weekly';
+  selectedDays?: number[]; // 0 = Sun ... 6 = Sat
   reminderTime: string;
   description: string;
   category?: 'general' | 'ibadah';
@@ -178,6 +180,43 @@ export interface JournalPage {
   updatedAt: string;
 }
 
+export type CoverPattern =
+  | 'none'
+  | 'dots'
+  | 'grid'
+  | 'stripes'
+  | 'gingham'
+  | 'floral'
+  | 'linen'
+  | 'stars'
+  | 'hearts'
+  | 'paper';
+
+export type CoverBorderStyle =
+  | 'none'
+  | 'thin'
+  | 'double'
+  | 'stitch'
+  | 'botanical'
+  | 'scallop';
+
+export interface CoverDesign {
+  backgroundColor: string;
+  gradient?: string;
+  pattern?: CoverPattern;
+  textureImage?: string;
+  photoFit?: 'cover' | 'contain';
+  photoOpacity?: number;
+  photoCropX?: number;
+  photoCropY?: number;
+  photoZoom?: number;
+  borderStyle?: CoverBorderStyle;
+  borderColor?: string;
+  spineColor?: string;
+  elements: ScrapbookElement[];
+  updatedAt?: string;
+}
+
 export interface JournalNotebook {
   id: number;
   title: string;
@@ -185,6 +224,8 @@ export interface JournalNotebook {
   coverStyle: NotebookCoverStyle;
   coverColor: string;
   ribbonColor: string;
+  frontCover?: CoverDesign;
+  backCover?: CoverDesign;
   createdAt: string;
   updatedAt: string;
   pageCount: number;
@@ -425,3 +466,71 @@ export interface BootstrapPayload {
   ibadahReflections: IbadahReflection[];
 }
 
+export type CompanionTab = 'overview' | 'adhkar' | 'habits' | 'settings';
+export type MotivationFrequency = 'off' | 'once' | 'twice' | 'three';
+export type LeadTimeMinutes = 0 | 5 | 10 | 15;
+export type NotificationSoundId = 'soft-chime' | 'gentle-bell' | 'sparkle-drop' | 'morning-dew';
+export type NotificationLanguage = 'ar' | 'en';
+
+export interface HabitReminderOverride {
+  enabled: boolean;
+  time?: string; // HH:MM
+  selectedDays?: number[]; // 0 = Sun ... 6 = Sat
+}
+
+export interface CompanionNotificationSettings {
+  masterEnabled: boolean;
+  timezone: string;
+  // Prayers
+  prayerEnabled: boolean;
+  prayerToggles: Record<PrayerKey, boolean>;
+  prayerMinutesBefore: LeadTimeMinutes;
+  prayerSilent?: boolean;
+  // Adhkar
+  adhkarEnabled: boolean;
+  morningAdhkarEnabled: boolean;
+  morningAdhkarTime: string; // HH:MM
+  eveningAdhkarEnabled: boolean;
+  eveningAdhkarTime: string; // HH:MM
+  // Habits & Tasks
+  habitsEnabled: boolean;
+  habitEncourageOnComplete: boolean;
+  habitGentleMissedReminder: boolean;
+  habitOverrides: Record<number, HabitReminderOverride>;
+  taskRemindersEnabled?: boolean;
+  // Sound preferences (in-app / foreground preview; OS handles background Web Push sounds)
+  soundEnabled?: boolean;
+  soundId?: NotificationSoundId;
+  soundVolume?: number; // 0.1 .. 1.0
+  // Local-only personalization (NEVER sent to server or push subscriptions)
+  preferredName?: string;
+  personalizeNotifications?: boolean;
+  notificationLanguage?: NotificationLanguage;
+  // Motivation
+  motivationEnabled: boolean;
+  motivationFrequency: MotivationFrequency;
+  motivationWindows: {
+    morning: boolean;
+    afternoon: boolean;
+    evening: boolean;
+  };
+  // Anti-spam & Quiet hours
+  quietHoursEnabled: boolean;
+  quietHoursStart: string; // HH:MM
+  quietHoursEnd: string; // HH:MM
+  maxNotificationsPerDay: number;
+  // Local state & anti-repeat tracking
+  seenMotivationIds: string[];
+  lastDailyMessageId?: string;
+  lastDailyMessageDate?: string;
+  localDeviceToken?: string;
+  updatedAt: string;
+}
+
+export interface CachedPrayerTimesRecord {
+  date: string; // YYYY-MM-DD in selected timezone
+  locationKey: string;
+  timezone: string;
+  prayerTimes: PrayerTimesResponse;
+  fetchedAt: string;
+}

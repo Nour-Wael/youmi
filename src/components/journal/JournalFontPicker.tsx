@@ -109,7 +109,7 @@ export function JournalFontPicker({
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
-              {t('Arabic Fonts', 'خطوط عربية', 'Arabic | عربي')}
+              {t('Arabic Fonts', 'خطوط عربية')}
             </button>
             <button
               type="button"
@@ -120,7 +120,7 @@ export function JournalFontPicker({
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
-              {t('English Fonts', 'خطوط إنجليزية', 'English | EN')}
+              {t('English Fonts', 'خطوط إنجليزية')}
             </button>
           </div>
 
@@ -150,7 +150,7 @@ export function JournalFontPicker({
                   <p
                     dir="rtl"
                     style={{fontFamily: font.cssFamily}}
-                    className="mt-1 truncate py-0.5 text-right text-sm leading-relaxed text-[var(--text-primary)]"
+                    className="mt-1 truncate py-0.5 text-start text-sm leading-relaxed text-[var(--text-primary)]"
                   >
                     {ARABIC_PREVIEW_SAMPLE}
                   </p>
@@ -336,11 +336,8 @@ export function JournalFontPicker({
             >
               <div className="min-w-0">
                 <p className="truncate py-0.5 text-xs leading-snug font-semibold text-[var(--text-primary)]">
-                  {t(preset.label, preset.labelAr, preset.label)}
+                  {t(preset.label, preset.labelAr)}
                 </p>
-                {mode !== 'ar' && (
-                  <p className="truncate py-0.5 text-[11px] leading-snug text-[var(--text-muted)]">{preset.labelAr}</p>
-                )}
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 {selectedElement && (

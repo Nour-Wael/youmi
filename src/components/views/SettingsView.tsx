@@ -1,4 +1,4 @@
-import {Moon, RefreshCw, Sun, Trash2} from 'lucide-react';
+import {Bell, Moon, RefreshCw, Sun, Trash2} from 'lucide-react';
 import {useState, type FormEvent} from 'react';
 import type {AuthUser} from '../../lib/auth-client.ts';
 import {LanguageSwitcher, useLanguage} from '../../lib/i18n.tsx';
@@ -6,8 +6,9 @@ import type {SyncStateRecord} from '../../lib/localDb.ts';
 import type {PublicLocalProfile} from '../../lib/localRepository.ts';
 import {SCENE_MODE_LABELS} from '../../lib/translations.ts';
 import type {Preferences, ThemeMode, TimeOfDay} from '../../types/planner.ts';
-import {PWAInstallButton} from '../PWAWidgets.tsx';
+import {PWAInstallButton, PWAUpdateCheckButton} from '../PWAWidgets.tsx';
 import {CloudAccountSection} from '../settings/CloudAccountSection.tsx';
+import {LocalPersonalizationCard} from '../settings/LocalPersonalizationCard.tsx';
 import {ProfilesSection} from '../settings/ProfilesSection.tsx';
 import {Modal} from '../ui/Modal.tsx';
 
@@ -35,6 +36,7 @@ interface SettingsViewProps {
   onCloudSignOut: () => Promise<void>;
   onClearAllData: () => Promise<void>;
   onRestoreSampleData: () => Promise<void>;
+  onOpenCompanion?: () => void;
 }
 
 export function SettingsView({
@@ -56,6 +58,7 @@ export function SettingsView({
   onCloudSignOut,
   onClearAllData,
   onRestoreSampleData,
+  onOpenCompanion,
 }: SettingsViewProps) {
   const {t, bi} = useLanguage();
   const [greetingName, setGreetingName] = useState(preferences.greetingName);
@@ -103,16 +106,50 @@ export function SettingsView({
           </h2>
           <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--text-muted)]">
             {t(
-              'Choose Arabic (RTL), English (LTR), or natural Mixed Arabic-English.',
-              'اختر العربية أو الإنجليزية أو المزيج الطبيعي بينهما.',
+              'Choose Arabic (RTL) or English (LTR). Saved separately for each profile.',
+              'اختاري العربية أو الإنجليزية. تُحفظ اللغة بشكل مستقل لكل ملف.',
             )}
           </p>
         </div>
         <LanguageSwitcher
-          mode={preferences.languageMode ?? 'mixed'}
+          mode={preferences.languageMode === 'ar' ? 'ar' : 'en'}
           onChange={(languageMode) => void onUpdatePreferences({languageMode})}
         />
       </section>
+
+      {onOpenCompanion && (
+        <section className="youmi-surface flex flex-wrap items-center justify-between gap-4 rounded-3xl p-5 sm:p-6">
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--bg-tint-lavender)] text-[var(--accent-lavender)]">
+              <Bell className="h-5 w-5" />
+            </span>
+            <div>
+              <h2 className="text-[18px] leading-snug font-semibold text-[var(--text-primary)]">
+                {t('Rouh Youmi · Notifications & Reminders', 'روح يومي · الإشعارات والتذكيرات')}
+              </h2>
+              <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--text-muted)]">
+                {t(
+                  'Configure prayers, Morning & Evening Adhkar, habit schedules, quiet hours, and motivational notes.',
+                  'خصّصي مواقيت الصلاة وأذكار الصباح والمساء وتذكير العادات وساعات الهدوء والرسائل التحفيزية.',
+                )}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenCompanion}
+            className="cursor-pointer rounded-2xl bg-[var(--accent-lavender)] px-4 py-2.5 text-xs font-semibold text-white shadow-xs hover:opacity-92"
+          >
+            {t('Open Spiritual Companion', 'فتح روح يومي')}
+          </button>
+        </section>
+      )}
+
+      {/* Local-Only Optional Name & Single-Language Notification Personalization */}
+      <LocalPersonalizationCard
+        profileId={activeProfile.id}
+        profileDisplayName={activeProfile.displayName}
+      />
 
       {/* Local Profiles (Guest-First & Isolated) */}
       <ProfilesSection
@@ -289,8 +326,11 @@ export function SettingsView({
             'ثبّتي يومي على شاشتك الرئيسية لفتحه يوميًا بسهولة. يُحمّل خط مرحي للعربية مع Quicksand و Caveat تلقائيًا.',
           )}
         </p>
-        <div className="max-w-xs">
-          <PWAInstallButton showDesktopGuideLink />
+        <div className="flex flex-col gap-3">
+          <div className="max-w-xs">
+            <PWAInstallButton showDesktopGuideLink />
+          </div>
+          <PWAUpdateCheckButton />
         </div>
       </section>
 

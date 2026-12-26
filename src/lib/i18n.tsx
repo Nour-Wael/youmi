@@ -1,17 +1,56 @@
-import React, {createContext, useContext, useEffect, useMemo} from 'react';
+import React, {createContext, useContext, useLayoutEffect, useMemo} from 'react';
 import type {LanguageMode} from '../types/planner';
-import {WEEKDAY_SHORT_AR, WEEKDAY_SHORT_EN, type BiLabel} from './translations.ts';
+import {
+  normalizeLanguageMode,
+  WEEKDAY_SHORT_AR,
+  WEEKDAY_SHORT_EN,
+  type BiLabel,
+} from './translations.ts';
+
+export {normalizeLanguageMode};
+
+export const LANG_STORAGE_KEY = 'youmi_lang_mode';
+
+export function readSavedLanguageMode(): LanguageMode {
+  if (typeof window === 'undefined') return 'en';
+  try {
+    const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
+    return normalizeLanguageMode(saved);
+  } catch {
+    // Ignore storage read errors in restricted contexts
+  }
+  return 'en';
+}
+
+export function applyDocumentDirection(mode: LanguageMode): void {
+  if (typeof document === 'undefined') return;
+  const safeMode = normalizeLanguageMode(mode);
+  const isRtl = safeMode === 'ar';
+  const dir = isRtl ? 'rtl' : 'ltr';
+  const lang = isRtl ? 'ar' : 'en';
+  document.documentElement.dir = dir;
+  document.documentElement.lang = lang;
+  document.documentElement.dataset.lang = safeMode;
+  document.title = isRtl ? 'يومي — يومك، بطريقتك.' : 'YOUMI — Your day, your way.';
+  if (document.body) {
+    document.body.dir = dir;
+  }
+  try {
+    window.localStorage.setItem(LANG_STORAGE_KEY, safeMode);
+  } catch {
+    // Ignore storage write errors in restricted contexts
+  }
+}
 
 interface LanguageContextValue {
   mode: LanguageMode;
   isRtl: boolean;
   isArabic: boolean;
   isEnglish: boolean;
-  isMixed: boolean;
   locale: string;
   setMode: (mode: LanguageMode) => void;
-  t: (en: string, ar: string, customMixed?: string) => string;
-  bi: (pair: BiLabel, customMixed?: string) => string;
+  t: (en: string, ar: string) => string;
+  bi: (pair: BiLabel) => string;
   labelPair: (en: string, ar: string) => {primary: string; secondary?: string};
   formatDate: (dateStr: string, options?: Intl.DateTimeFormatOptions) => string;
   formatLongDate: (dateStr: string) => string;
@@ -29,29 +68,22 @@ export const LanguageProvider: React.FC<{
   onChangeMode: (mode: LanguageMode) => void;
   children: React.ReactNode;
 }> = ({mode, onChangeMode, children}) => {
-  const isRtl = mode === 'ar';
-  const locale = mode === 'ar' ? 'ar-EG' : 'en-US';
+  const safeMode = normalizeLanguageMode(mode);
+  const isRtl = safeMode === 'ar';
+  const locale = safeMode === 'ar' ? 'ar-EG' : 'en-US';
 
-  useEffect(() => {
-    document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
-    document.documentElement.lang = mode === 'ar' ? 'ar' : 'en';
-  }, [isRtl, mode]);
+  useLayoutEffect(() => {
+    applyDocumentDirection(safeMode);
+  }, [safeMode]);
 
   const value = useMemo<LanguageContextValue>(() => {
-    const t = (en: string, ar: string, customMixed?: string) => {
-      if (mode === 'ar') return ar;
-      if (mode === 'en') return en;
-      if (customMixed) return customMixed;
-      return `${en} | ${ar}`;
-    };
+    const t = (en: string, ar: string) => (safeMode === 'ar' ? ar : en);
 
-    const bi = (pair: BiLabel, customMixed?: string) => t(pair.en, pair.ar, customMixed);
+    const bi = (pair: BiLabel) => (safeMode === 'ar' ? pair.ar : pair.en);
 
-    const labelPair = (en: string, ar: string) => {
-      if (mode === 'ar') return {primary: ar};
-      if (mode === 'en') return {primary: en};
-      return {primary: en, secondary: ar};
-    };
+    const labelPair = (en: string, ar: string) => ({
+      primary: safeMode === 'ar' ? ar : en,
+    });
 
     const formatDate = (dateStr: string, options?: Intl.DateTimeFormatOptions) => {
       if (!dateStr) return '';
@@ -89,7 +121,7 @@ export const LanguageProvider: React.FC<{
       const h = Number(hStr);
       const m = Number(mStr);
       if (Number.isNaN(h) || Number.isNaN(m)) return hhmm;
-      if (mode === 'ar') {
+      if (safeMode === 'ar') {
         const d = new Date(2025, 0, 1, h, m, 0);
         return d.toLocaleTimeString('ar-EG', {hour: 'numeric', minute: '2-digit', hour12: true});
       }
@@ -99,13 +131,12 @@ export const LanguageProvider: React.FC<{
     };
 
     return {
-      mode,
+      mode: safeMode,
       isRtl,
-      isArabic: mode === 'ar',
-      isEnglish: mode === 'en',
-      isMixed: mode === 'mixed',
+      isArabic: safeMode === 'ar',
+      isEnglish: safeMode === 'en',
       locale,
-      setMode: onChangeMode,
+      setMode: (next) => onChangeMode(normalizeLanguageMode(next)),
       t,
       bi,
       labelPair,
@@ -115,9 +146,9 @@ export const LanguageProvider: React.FC<{
       formatNumber,
       formatCurrency,
       formatTime,
-      weekdaysMonFirst: mode === 'ar' ? WEEKDAY_SHORT_AR : WEEKDAY_SHORT_EN,
+      weekdaysMonFirst: safeMode === 'ar' ? WEEKDAY_SHORT_AR : WEEKDAY_SHORT_EN,
     };
-  }, [mode, isRtl, locale, onChangeMode]);
+  }, [safeMode, isRtl, locale, onChangeMode]);
 
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
 };
@@ -126,16 +157,15 @@ export function useLanguage(): LanguageContextValue {
   const ctx = useContext(LanguageContext);
   if (!ctx) {
     return {
-      mode: 'mixed',
+      mode: 'en',
       isRtl: false,
       isArabic: false,
-      isEnglish: false,
-      isMixed: true,
+      isEnglish: true,
       locale: 'en-US',
       setMode: () => {},
-      t: (en: string, ar: string, customMixed?: string) => customMixed ?? `${en} | ${ar}`,
-      bi: (pair: BiLabel, customMixed?: string) => customMixed ?? `${pair.en} | ${pair.ar}`,
-      labelPair: (en: string, ar: string) => ({primary: en, secondary: ar}),
+      t: (en: string) => en,
+      bi: (pair: BiLabel) => pair.en,
+      labelPair: (en: string) => ({primary: en}),
       formatDate: (dateStr: string) => dateStr,
       formatLongDate: (dateStr: string) => dateStr,
       formatShortDate: (dateStr: string) => dateStr,
@@ -154,30 +184,42 @@ export const LanguageSwitcher: React.FC<{
   compact?: boolean;
   dark?: boolean;
 }> = ({mode, onChange, compact = false, dark = false}) => {
+  const safeMode = normalizeLanguageMode(mode);
   const options: Array<{key: LanguageMode; label: string; title: string}> = [
-    {key: 'mixed', label: compact ? 'ثنائي' : mode === 'ar' ? 'ثنائي اللغة' : 'Bilingual', title: mode === 'ar' ? 'ثنائي اللغة (عربي - إنجليزي)' : 'Bilingual Arabic-English'},
-    {key: 'en', label: compact ? 'EN' : 'English', title: mode === 'ar' ? 'الإنجليزية' : 'English'},
-    {key: 'ar', label: compact ? 'عربي' : 'العربية', title: 'العربية'},
+    {
+      key: 'en',
+      label: compact ? 'EN' : 'English',
+      title: safeMode === 'ar' ? 'الإنجليزية' : 'English',
+    },
+    {
+      key: 'ar',
+      label: compact ? 'عربي' : 'العربية',
+      title: 'العربية',
+    },
   ];
 
   return (
     <div
       className={`inline-flex items-center rounded-xl p-0.5 ${
-        dark ? 'bg-white/10 border border-white/10' : 'bg-[#F2ECF8]/90 border border-[#51445F]/10'
+        dark ? 'border border-white/10 bg-white/10' : 'border border-[#51445F]/10 bg-[#F2ECF8]/90'
       }`}
       role="group"
-      aria-label={mode === 'ar' ? 'لغة التطبيق' : 'Language mode'}
+      aria-label={safeMode === 'ar' ? 'لغة التطبيق' : 'Language'}
     >
       {options.map((opt) => {
-        const active = mode === opt.key;
+        const active = safeMode === opt.key;
         return (
           <button
             key={opt.key}
             type="button"
             title={opt.title}
-            onClick={() => onChange(opt.key)}
-            className={`cursor-pointer whitespace-nowrap rounded-lg px-2.5 py-1 text-xs leading-relaxed font-semibold transition-all ${
-              opt.key === 'ar' || (opt.key === 'mixed' && mode === 'ar') ? 'font-arabic tracking-normal' : ''
+            dir={opt.key === 'ar' ? 'rtl' : 'ltr'}
+            onClick={() => {
+              applyDocumentDirection(opt.key);
+              onChange(opt.key);
+            }}
+            className={`cursor-pointer rounded-lg px-3 py-1 text-xs leading-relaxed font-semibold whitespace-nowrap transition-all ${
+              opt.key === 'ar' ? 'font-arabic tracking-normal' : ''
             } ${
               active
                 ? dark

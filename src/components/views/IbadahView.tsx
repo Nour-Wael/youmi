@@ -72,6 +72,7 @@ interface IbadahViewProps {
   onSaveReflection: (date: string, content: string) => Promise<void>;
   onToggleHabit: (habitId: number, date: string) => Promise<void>;
   onCreateIbadahHabit: (payload: Omit<Habit, 'id' | 'createdAt'>) => Promise<void>;
+  onOpenCompanion?: () => void;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
@@ -101,6 +102,7 @@ export function IbadahView({
   onSaveReflection,
   onToggleHabit,
   onCreateIbadahHabit,
+  onOpenCompanion,
   onNotify,
 }: IbadahViewProps) {
   const {t, mode, formatDate, formatNumber} = useLanguage();
@@ -445,7 +447,7 @@ export function IbadahView({
                     : 'text-[var(--text-muted)] hover:bg-[var(--bg-surface-soft)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                {mode === 'ar' ? item.ar : mode === 'en' ? item.en : `${item.en} | ${item.ar}`}
+                {mode === 'ar' ? item.ar : item.en}
               </button>
             );
           })}
@@ -792,6 +794,15 @@ export function IbadahView({
                   ))}
                 </select>
               )}
+              {onOpenCompanion && (
+                <button
+                  type="button"
+                  onClick={onOpenCompanion}
+                  className="cursor-pointer rounded-xl bg-[var(--bg-tint-lavender)] px-3 py-1.5 text-[11px] font-semibold text-[var(--accent-lavender)] hover:opacity-90"
+                >
+                  {t('Full reminder settings', 'إعدادات روح يومي')}
+                </button>
+              )}
             </div>
           </div>
 
@@ -934,9 +945,7 @@ export function IbadahView({
                     <option key={s.number} value={s.number}>
                       {mode === 'ar'
                         ? `${formatNumber(s.number)}. سورة ${s.nameAr}`
-                        : mode === 'en'
-                          ? `${s.number}. ${s.nameEn}`
-                          : `${s.number}. ${s.nameEn} · ${s.nameAr}`}
+                        : `${s.number}. ${s.nameEn}`}
                     </option>
                   ))}
                 </select>
@@ -1154,7 +1163,7 @@ export function IbadahView({
                       : 'bg-[var(--bg-surface)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
                   }`}
                 >
-                  {mode === 'ar' ? c.ar : mode === 'en' ? c.en : `${c.en} | ${c.ar}`}
+                  {mode === 'ar' ? c.ar : c.en}
                 </button>
               ))}
             </div>
@@ -1200,7 +1209,7 @@ export function IbadahView({
                     </div>
                     <p
                       dir="rtl"
-                      className="font-quran mt-3 text-right text-[20px] leading-[2.2] text-[var(--text-primary)]"
+                      className="font-quran mt-3 text-start text-[20px] leading-[2.2] text-[var(--text-primary)]"
                     >
                       {item.arabic}
                     </p>
@@ -1318,7 +1327,7 @@ export function IbadahView({
                       </div>
                     </div>
                     {dua.arabicText && (
-                      <p dir="rtl" className="font-arabic mt-2 text-right text-base leading-relaxed text-[var(--text-primary)]">
+                      <p dir="rtl" className="font-arabic mt-2 text-start text-base leading-relaxed text-[var(--text-primary)]">
                         {dua.arabicText}
                       </p>
                     )}

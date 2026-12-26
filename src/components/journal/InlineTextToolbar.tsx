@@ -400,7 +400,7 @@ export function InlineTextToolbar({
             title={t('Undo', 'تراجع')}
             aria-label={t('Undo', 'تراجع')}
           >
-            <Undo2 className="h-3.5 w-3.5" />
+            <Undo2 className="h-3.5 w-3.5 rtl:-scale-x-100" />
           </button>
           <button
             type="button"
@@ -411,7 +411,7 @@ export function InlineTextToolbar({
             title={t('Redo', 'إعادة')}
             aria-label={t('Redo', 'إعادة')}
           >
-            <Redo2 className="h-3.5 w-3.5" />
+            <Redo2 className="h-3.5 w-3.5 rtl:-scale-x-100" />
           </button>
         </div>
       </div>

@@ -34,47 +34,41 @@ export function RamadanSoonView() {
           </div>
         </div>
 
-        {/* Serene Bilingual Coming Soon Copy */}
+        {/* Single-Language Coming Soon Copy */}
         <div className="relative -mt-6 flex flex-col items-center px-6 pb-12 text-center sm:px-12 sm:pb-14">
           <span
             className={`mb-3 inline-flex items-center rounded-full bg-[var(--bg-tint-lavender)] px-3.5 py-1 text-xs font-bold text-[var(--accent-lavender)] ${
-              mode === 'ar' ? 'tracking-normal leading-snug' : 'tracking-[0.16em] uppercase'
+              mode === 'ar' ? 'leading-snug tracking-normal' : 'tracking-[0.16em] uppercase'
             }`}
           >
             {mode === 'ar' ? 'رمضان · قريبًا' : 'Ramadan · SOON'}
           </span>
 
-          {(mode === 'en' || mode === 'mixed') && (
-            <h1 className="text-[32px] leading-[1.28] font-bold tracking-tight text-[var(--text-primary)] sm:text-[38px]">
-              Ramadan is coming soon 🌙
-            </h1>
-          )}
-
-          {(mode === 'ar' || mode === 'mixed') && (
-            <h2
-              dir="rtl"
-              className={`font-arabic font-bold text-[var(--text-primary)] ${
-                mode === 'ar'
-                  ? 'text-[32px] leading-[1.5] sm:text-[40px]'
-                  : 'mt-2 text-[22px] leading-[1.55] text-[var(--accent-lavender)] sm:text-[28px]'
-              }`}
-            >
-              رمضان قريبًا
-            </h2>
-          )}
-
-          <div className="mt-5 max-w-md space-y-2.5">
-            {(mode === 'en' || mode === 'mixed') && (
-              <p className="text-[15px] leading-relaxed text-[var(--text-secondary)] sm:text-[17px]">
+          {mode === 'en' ? (
+            <>
+              <h1 className="text-[32px] leading-[1.28] font-bold tracking-tight text-[var(--text-primary)] sm:text-[38px]">
+                Ramadan is coming soon 🌙
+              </h1>
+              <p className="mt-5 max-w-md text-[15px] leading-relaxed text-[var(--text-secondary)] sm:text-[17px]">
                 A little space for your Ramadan journey is being prepared.
               </p>
-            )}
-            {(mode === 'ar' || mode === 'mixed') && (
-              <p dir="rtl" className="font-arabic text-[15px] leading-[1.85] text-[var(--text-muted)] sm:text-[17px]">
+            </>
+          ) : (
+            <>
+              <h1
+                dir="rtl"
+                className="font-arabic text-[32px] leading-[1.5] font-bold text-[var(--text-primary)] sm:text-[40px]"
+              >
+                رمضان قريبًا 🌙
+              </h1>
+              <p
+                dir="rtl"
+                className="font-arabic mt-5 max-w-md text-[15px] leading-[1.85] text-[var(--text-secondary)] sm:text-[17px]"
+              >
                 مساحة جميلة لرحلتك في رمضان، قريبًا.
               </p>
-            )}
-          </div>
+            </>
+          )}
         </div>
       </div>
     </section>

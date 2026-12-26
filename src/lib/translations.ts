@@ -351,10 +351,12 @@ export const STICKY_COLOR_LABELS: Record<string, BiLabel> = {
 export const WEEKDAY_SHORT_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export const WEEKDAY_SHORT_AR = ['إثن', 'ثلا', 'أرب', 'خمي', 'جمع', 'سبت', 'أحد'];
 
+export function normalizeLanguageMode(value: unknown): LanguageMode {
+  return value === 'ar' ? 'ar' : 'en';
+}
+
 export function pickBi(mode: LanguageMode, pair: BiLabel): string {
-  if (mode === 'ar') return pair.ar;
-  if (mode === 'en') return pair.en;
-  return `${pair.en} | ${pair.ar}`;
+  return mode === 'ar' ? pair.ar : pair.en;
 }
 
 export function translateLookup(
@@ -365,7 +367,5 @@ export function translateLookup(
 ): string {
   const entry = dict[key];
   if (!entry) return fallback ?? key;
-  if (mode === 'ar') return entry.ar;
-  if (mode === 'en') return entry.en;
-  return `${entry.en} | ${entry.ar}`;
+  return mode === 'ar' ? entry.ar : entry.en;
 }

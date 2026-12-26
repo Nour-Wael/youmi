@@ -1,4 +1,4 @@
-import {BookOpen, Edit3, Plus, Search, Trash2} from 'lucide-react';
+import {BookOpen, Edit3, Palette, Plus, Search, Trash2} from 'lucide-react';
 import {useMemo, useState, type FormEvent} from 'react';
 import {useLanguage} from '../../lib/i18n.tsx';
 import {
@@ -13,7 +13,10 @@ import type {
   JournalPage,
   NotebookCoverStyle,
 } from '../../types/planner.ts';
+import {CoverStudioModal} from '../journal/CoverStudioModal.tsx';
+import {resolveCoverDesign} from '../journal/coverPresets.ts';
 import {NOTEBOOK_COVERS} from '../journal/GouacheStickers.tsx';
+import {JournalCoverSurface} from '../journal/JournalCoverSurface.tsx';
 import {JOURNAL_TEMPLATES} from '../journal/JournalTemplates.ts';
 import {ScrapbookEditor} from '../journal/ScrapbookEditor.tsx';
 import {Modal} from '../ui/Modal.tsx';
@@ -35,7 +38,7 @@ interface JournalViewProps {
   }) => Promise<JournalNotebook>;
   onUpdateNotebook: (
     id: number,
-    patch: Partial<Pick<JournalNotebook, 'title' | 'description' | 'coverStyle' | 'coverColor' | 'ribbonColor'>>,
+    patch: Partial<Pick<JournalNotebook, 'title' | 'description' | 'coverStyle' | 'coverColor' | 'ribbonColor' | 'frontCover' | 'backCover'>>,
   ) => Promise<void>;
   onDeleteNotebook: (id: number) => Promise<void>;
   onSeedStarterNotebooks: () => Promise<void>;
@@ -90,6 +93,7 @@ export function JournalView({
   const [seedingStarters, setSeedingStarters] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{notebook: JournalNotebook; pageCount: number} | null>(null);
   const [deletingNb, setDeletingNb] = useState(false);
+  const [studioNotebookId, setStudioNotebookId] = useState<number | null>(null);
 
   const openCreateModal = () => {
     setEditingNotebook(null);
@@ -148,6 +152,10 @@ export function JournalView({
     () => notebooks.find((n) => n.id === activeNotebookId) ?? null,
     [notebooks, activeNotebookId],
   );
+  const studioNotebook = useMemo(
+    () => notebooks.find((n) => n.id === studioNotebookId) ?? null,
+    [notebooks, studioNotebookId],
+  );
 
   const filteredNotebooks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -196,6 +204,7 @@ export function JournalView({
         onDuplicatePage={onDuplicatePage}
         onReorderPages={onReorderPages}
         onDeletePage={onDeletePage}
+        onUpdateNotebook={onUpdateNotebook}
         onNotify={onNotify}
       />
     );
@@ -351,54 +360,25 @@ export function JournalView({
         <div className="scrapbook-desk rounded-[28px] border border-[var(--border-subtle)] bg-[var(--bg-surface-soft)]/55 p-6 sm:p-8">
           <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {filteredNotebooks.map((nb) => {
-              const cover = NOTEBOOK_COVERS[nb.coverStyle] ?? NOTEBOOK_COVERS.daily;
               const pageCount = pages.filter((p) => p.notebookId === nb.id).length;
+              const frontDesign = resolveCoverDesign(nb, 'front', mode);
               return (
                 <article key={nb.id} className="group flex flex-col">
-                  {/* Illustrated Standing Book Cover */}
+                  {/* Customized Standing Book Cover */}
                   <button
                     type="button"
                     onClick={() => {
                       setJumpPageId(null);
                       setActiveNotebookId(nb.id);
                     }}
-                    style={{backgroundColor: cover.bg}}
                     className="relative aspect-[3/4] w-full overflow-hidden rounded-s-[8px] rounded-e-[18px] text-start shadow-[10px_14px_26px_-14px_rgba(65,50,82,0.42),3px_3px_0_#EFE7DC,6px_6px_0_#E3D9CD] transition-transform duration-300 group-hover:-translate-y-1.5"
                     aria-label={t(`Open ${nb.title}`, `فتح ${nb.title}`)}
                   >
-                    {cover.image && (
-                      <img
-                        src={cover.image}
-                        alt={nb.title}
-                        className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
-                      />
-                    )}
-                    {/* Spine crease */}
-                    <div
-                      className="pointer-events-none absolute inset-y-0 start-0 w-6"
-                      style={{
-                        background: `linear-gradient(to ${mode === 'ar' ? 'left' : 'right'}, ${cover.spine}, rgba(81,68,95,0.22) 72%, transparent)`,
-                      }}
-                    />
-                    <div className="pointer-events-none absolute inset-4 rounded-xl border border-white/50" />
-
-                    {/* Bookplate */}
-                    <div className="absolute inset-x-5 top-[34%] rounded-xl border border-[#DFD4C4] bg-[#FFFDF8]/92 px-3.5 py-3.5 text-center shadow-[0_6px_16px_-10px_rgba(65,50,82,0.3)]">
-                      <span className={`${mode === 'en' ? 'font-hand text-sm' : 'font-arabic text-xs'} text-[#85818D]`}>
-                        {mode === 'ar' ? 'يومي' : 'YOUMI'}
-                      </span>
-                      <h3 dir="auto" className="mt-0.5 line-clamp-2 text-lg font-bold leading-snug text-[#51445F]">
-                        {nb.title}
-                      </h3>
-                    </div>
-
-                    {/* Ribbon bookmark */}
-                    <div
-                      className="absolute bottom-0 start-9 h-7 w-4 shadow-xs"
-                      style={{
-                        backgroundColor: nb.ribbonColor || cover.defaultRibbon,
-                        clipPath: 'polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%)',
-                      }}
+                    <JournalCoverSurface
+                      design={frontDesign}
+                      side="front"
+                      ribbonColor={nb.ribbonColor}
+                      interactive={false}
                     />
                   </button>
 
@@ -418,9 +398,18 @@ export function JournalView({
                     <div className="flex shrink-0 items-center gap-0.5">
                       <button
                         type="button"
+                        onClick={() => setStudioNotebookId(nb.id)}
+                        className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--accent-lavender)] hover:bg-[var(--bg-tint-lavender)]"
+                        title={t('Customize cover', 'تصميم الغلاف')}
+                        aria-label={`${t('Customize cover', 'تصميم الغلاف')} ${nb.title}`}
+                      >
+                        <Palette className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => openEditModal(nb)}
                         className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-tint-lavender)] hover:text-[var(--text-primary)]"
-                        title={t('Edit notebook cover', 'تعديل غلاف الدفتر')}
+                        title={t('Edit notebook details', 'تعديل بيانات الدفتر')}
                         aria-label={`${t('Edit', 'تعديل')} ${nb.title}`}
                       >
                         <Edit3 className="h-3.5 w-3.5" />
@@ -556,7 +545,7 @@ export function JournalView({
                     const lbl = JOURNAL_TEMPLATE_LABELS[tpl.id];
                     return (
                       <option key={tpl.id} value={tpl.id}>
-                        {lbl ? (mode === 'ar' ? lbl.name.ar : mode === 'en' ? lbl.name.en : `${lbl.name.en} | ${lbl.name.ar}`) : tpl.name}
+                        {lbl ? (mode === 'ar' ? lbl.name.ar : lbl.name.en) : tpl.name}
                       </option>
                     );
                   })}
@@ -565,21 +554,38 @@ export function JournalView({
             )}
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setModalOpen(false)}
-              className="rounded-2xl border border-[var(--border-subtle)] px-4 py-2 text-sm font-medium text-[var(--text-secondary)]"
-            >
-              {t('Cancel', 'إلغاء')}
-            </button>
-            <button
-              type="submit"
-              disabled={savingNb}
-              className="rounded-2xl bg-[var(--accent-lavender)] px-5 py-2 text-sm font-semibold text-white hover:opacity-92 disabled:opacity-60"
-            >
-              {savingNb ? t('Saving...', 'جاري الحفظ...') : editingNotebook ? t('Save cover', 'حفظ الغلاف') : t('Create notebook', 'إنشاء الدفتر')}
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+            {editingNotebook ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const id = editingNotebook.id;
+                  setModalOpen(false);
+                  setStudioNotebookId(id);
+                }}
+                className="flex items-center gap-1.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-tint-lavender)]/60 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-tint-lavender)]"
+              >
+                <Palette className="h-3.5 w-3.5" /> {t('Open Cover Studio', 'فتح استوديو الغلاف')}
+              </button>
+            ) : (
+              <span />
+            )}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="rounded-2xl border border-[var(--border-subtle)] px-4 py-2 text-sm font-medium text-[var(--text-secondary)]"
+              >
+                {t('Cancel', 'إلغاء')}
+              </button>
+              <button
+                type="submit"
+                disabled={savingNb}
+                className="rounded-2xl bg-[var(--accent-lavender)] px-5 py-2 text-sm font-semibold text-white hover:opacity-92 disabled:opacity-60"
+              >
+                {savingNb ? t('Saving...', 'جاري الحفظ...') : editingNotebook ? t('Save details', 'حفظ البيانات') : t('Create notebook', 'إنشاء الدفتر')}
+              </button>
+            </div>
           </div>
         </form>
       </Modal>
@@ -674,6 +680,18 @@ export function JournalView({
           </button>
         </div>
       </Modal>
+
+      {/* Journal Cover Studio Modal */}
+      {studioNotebook && (
+        <CoverStudioModal
+          open={Boolean(studioNotebook)}
+          notebook={studioNotebook}
+          initialSide="front"
+          onClose={() => setStudioNotebookId(null)}
+          onSaveCover={(patch) => onUpdateNotebook(studioNotebook.id, patch)}
+          onNotify={onNotify}
+        />
+      )}
     </div>
   );
 }

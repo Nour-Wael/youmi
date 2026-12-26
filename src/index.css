@@ -47,9 +47,9 @@
 */
 
 @theme {
-  --font-sans: 'Quicksand', 'Marhey', ui-rounded, system-ui, -apple-system, sans-serif;
-  --font-arabic: 'Marhey', 'Quicksand', ui-rounded, system-ui, -apple-system, sans-serif;
-  --font-hand: 'Caveat', 'Marhey', 'Segoe Script', cursive;
+  --font-sans: 'Quicksand', 'Marhey', 'Cairo', 'Tajawal', ui-rounded, system-ui, -apple-system, sans-serif;
+  --font-arabic: 'Marhey', 'Cairo', 'Tajawal', 'Noto Sans Arabic', ui-rounded, system-ui, -apple-system, sans-serif;
+  --font-hand: 'Caveat', 'Marhey', 'Cairo', 'Segoe Script', cursive;
 
   --color-cream: #FFF8F0;
   --color-lavender-soft: #EAE3F6;
@@ -123,7 +123,7 @@
     line-height: 1.6;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   h1,
@@ -474,15 +474,36 @@ body {
   line-height: 2.15;
 }
 
-/* Arabic RTL typography integrity: keep connected ligatures & vertical dot clearance */
+/* English LTR typography integrity */
+html[dir='ltr'] {
+  direction: ltr;
+}
+
+html[dir='ltr'] body,
+html[dir='ltr'].dark body {
+  font-family: var(--font-sans);
+  direction: ltr;
+  text-align: start;
+}
+
+/* Arabic RTL typography integrity: readable Arabic font, connected ligatures & vertical dot clearance */
 html[dir='rtl'] {
   letter-spacing: 0;
+  direction: rtl;
 }
 
 html[dir='rtl'] body,
 html[dir='rtl'].dark body {
-  font-family: var(--font-sans);
+  font-family: var(--font-arabic);
   line-height: 1.68;
+  letter-spacing: 0;
+  direction: rtl;
+  text-align: start;
+}
+
+html[dir='rtl'] .font-hand {
+  font-family: var(--font-arabic);
+  line-height: 1.55;
   letter-spacing: 0;
 }
 
@@ -501,15 +522,236 @@ html[dir='rtl'] select {
   letter-spacing: 0;
 }
 
+html[dir='rtl'] input:not([type='email']):not([type='url']):not([type='tel']):not([type='number']):not([type='password']),
+html[dir='rtl'] textarea,
+html[dir='rtl'] select {
+  text-align: start;
+}
+
 html[dir='rtl'] .truncate {
   padding-block: 0.1em;
   line-height: 1.58;
 }
 
+/* Reverse journal book spread inner creases, stacked pages & page-turn animations in RTL */
+html[dir='rtl'] .book-page-left {
+  box-shadow:
+    inset 22px 0 32px -24px rgba(68, 52, 84, 0.26),
+    inset -1px 0 0 rgba(255, 255, 255, 0.65);
+}
+
+html[dir='rtl'] .book-page-right {
+  box-shadow:
+    inset -22px 0 32px -24px rgba(68, 52, 84, 0.26),
+    inset 1px 0 0 rgba(255, 255, 255, 0.65);
+}
+
+html[dir='rtl'] .book-stack-left {
+  box-shadow:
+    3px 2px 0 #EFE7DC,
+    6px 4px 0 #E5DCD0,
+    12px 14px 32px -12px rgba(65, 50, 82, 0.32);
+}
+
+html[dir='rtl'] .book-stack-right {
+  box-shadow:
+    -3px 2px 0 #EFE7DC,
+    -6px 4px 0 #E5DCD0,
+    -12px 14px 32px -12px rgba(65, 50, 82, 0.32);
+}
+
+@keyframes page-turn-next-rtl {
+  0% {
+    opacity: 0.45;
+    transform: perspective(1400px) rotateY(12deg) translateX(-12px);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1400px) rotateY(0deg) translateX(0);
+  }
+}
+
+@keyframes page-turn-prev-rtl {
+  0% {
+    opacity: 0.45;
+    transform: perspective(1400px) rotateY(-12deg) translateX(12px);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1400px) rotateY(0deg) translateX(0);
+  }
+}
+
+html[dir='rtl'] .animate-turn-next {
+  animation-name: page-turn-next-rtl;
+}
+
+html[dir='rtl'] .animate-turn-prev {
+  animation-name: page-turn-prev-rtl;
+}
+
+/* Realistic 3D Hardcover Opening, Closing & Paper-Curl Turning */
+.book-stage {
+  perspective: 1900px;
+  perspective-origin: center center;
+}
+
+.book-hardcover-depth {
+  box-shadow:
+    0 22px 46px -18px rgba(48, 34, 62, 0.42),
+    5px 4px 0 #F5EDE2,
+    9px 7px 0 #E9DFD2,
+    13px 10px 0 #DDD1C1,
+    16px 14px 26px -12px rgba(48, 34, 62, 0.3);
+}
+
+html[dir='rtl'] .book-hardcover-depth {
+  box-shadow:
+    0 22px 46px -18px rgba(48, 34, 62, 0.42),
+    -5px 4px 0 #F5EDE2,
+    -9px 7px 0 #E9DFD2,
+    -13px 10px 0 #DDD1C1,
+    -16px 14px 26px -12px rgba(48, 34, 62, 0.3);
+}
+
+@keyframes cover-swing-open-ltr {
+  0% {
+    transform: perspective(1900px) rotateY(0deg);
+    opacity: 1;
+  }
+  70% {
+    transform: perspective(1900px) rotateY(-122deg);
+    opacity: 0.96;
+  }
+  100% {
+    transform: perspective(1900px) rotateY(-158deg);
+    opacity: 0;
+  }
+}
+
+@keyframes cover-swing-open-rtl {
+  0% {
+    transform: perspective(1900px) rotateY(0deg);
+    opacity: 1;
+  }
+  70% {
+    transform: perspective(1900px) rotateY(122deg);
+    opacity: 0.96;
+  }
+  100% {
+    transform: perspective(1900px) rotateY(158deg);
+    opacity: 0;
+  }
+}
+
+@keyframes cover-swing-close-ltr {
+  0% {
+    transform: perspective(1900px) rotateY(-150deg);
+    opacity: 0;
+  }
+  35% {
+    opacity: 1;
+  }
+  100% {
+    transform: perspective(1900px) rotateY(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes cover-swing-close-rtl {
+  0% {
+    transform: perspective(1900px) rotateY(150deg);
+    opacity: 0;
+  }
+  35% {
+    opacity: 1;
+  }
+  100% {
+    transform: perspective(1900px) rotateY(0deg);
+    opacity: 1;
+  }
+}
+
+.cover-opening-leaf {
+  transform-origin: left center;
+  backface-visibility: hidden;
+  animation: cover-swing-open-ltr 680ms cubic-bezier(0.32, 0.08, 0.24, 1) forwards;
+}
+
+html[dir='rtl'] .cover-opening-leaf {
+  transform-origin: right center;
+  animation-name: cover-swing-open-rtl;
+}
+
+.cover-closing-leaf {
+  transform-origin: left center;
+  backface-visibility: hidden;
+  animation: cover-swing-close-ltr 620ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+html[dir='rtl'] .cover-closing-leaf {
+  transform-origin: right center;
+  animation-name: cover-swing-close-rtl;
+}
+
+@keyframes paper-curl-next-ltr {
+  0% {
+    transform: perspective(1600px) rotateY(0deg);
+    opacity: 0.96;
+  }
+  50% {
+    transform: perspective(1600px) rotateY(-90deg) scaleY(1.015);
+    opacity: 0.92;
+  }
+  100% {
+    transform: perspective(1600px) rotateY(-175deg);
+    opacity: 0;
+  }
+}
+
+@keyframes paper-curl-prev-ltr {
+  0% {
+    transform: perspective(1600px) rotateY(0deg);
+    opacity: 0.96;
+  }
+  50% {
+    transform: perspective(1600px) rotateY(90deg) scaleY(1.015);
+    opacity: 0.92;
+  }
+  100% {
+    transform: perspective(1600px) rotateY(175deg);
+    opacity: 0;
+  }
+}
+
+.page-curl-next {
+  transform-origin: left center;
+  animation: paper-curl-next-ltr 520ms cubic-bezier(0.35, 0.04, 0.25, 1) forwards;
+}
+
+html[dir='rtl'] .page-curl-next {
+  transform-origin: right center;
+  animation-name: paper-curl-prev-ltr;
+}
+
+.page-curl-prev {
+  transform-origin: right center;
+  animation: paper-curl-prev-ltr 520ms cubic-bezier(0.35, 0.04, 0.25, 1) forwards;
+}
+
+html[dir='rtl'] .page-curl-prev {
+  transform-origin: left center;
+  animation-name: paper-curl-next-ltr;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-turn-next,
   .animate-turn-prev,
-  .animate-book-open {
+  .animate-book-open,
+  .cover-opening-leaf,
+  .cover-closing-leaf,
+  .page-curl-next,
+  .page-curl-prev {
     animation: none !important;
   }
 }

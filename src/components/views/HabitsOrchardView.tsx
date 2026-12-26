@@ -9,6 +9,7 @@ import {
 } from '../../lib/dateUtils.ts';
 import {useLanguage} from '../../lib/i18n.tsx';
 import {FLOWER_LABELS, FREQUENCY_LABELS, ORCHARD_STAGE_LABELS, translateLookup} from '../../lib/translations.ts';
+import {getDefaultSelectedDaysForFrequency, WEEKDAY_OPTIONS} from '../../lib/spiritualCompanion.ts';
 import type {FlowerType, Habit, HabitLog} from '../../types/planner.ts';
 import {FlowerIcon, OrchardTree} from '../BotanicalSVGs.tsx';
 import {Modal} from '../ui/Modal.tsx';
@@ -45,6 +46,7 @@ export function HabitsOrchardView({
   const [flowerType, setFlowerType] = useState<FlowerType>('cherry');
   const [color, setColor] = useState('#F1C5D0');
   const [frequency, setFrequency] = useState<'daily' | 'weekdays' | 'weekends' | 'weekly'>('daily');
+  const [selectedDays, setSelectedDays] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
   const [reminderTime, setReminderTime] = useState('');
   const [description, setDescription] = useState('');
   const [saving, setSaving] = useState(false);
@@ -71,6 +73,7 @@ export function HabitsOrchardView({
     setFlowerType('cherry');
     setColor('#F1C5D0');
     setFrequency('daily');
+    setSelectedDays([0, 1, 2, 3, 4, 5, 6]);
     setReminderTime('');
     setDescription('');
     setError('');
@@ -83,6 +86,7 @@ export function HabitsOrchardView({
     setFlowerType(h.flowerType);
     setColor(h.color);
     setFrequency(h.frequency);
+    setSelectedDays(h.selectedDays ?? getDefaultSelectedDaysForFrequency(h.frequency));
     setReminderTime(h.reminderTime);
     setDescription(h.description);
     setError('');
@@ -102,6 +106,7 @@ export function HabitsOrchardView({
         flowerType,
         color,
         frequency,
+        selectedDays,
         reminderTime,
         description: description.trim(),
       };
@@ -186,8 +191,10 @@ export function HabitsOrchardView({
         <div>
           <p className="text-xs text-[var(--text-muted)]">{t('Bloomed today', 'تفتحت اليوم')}</p>
           <p className="mt-1 text-2xl font-bold text-[var(--text-primary)] tabular-nums">
-            {formatNumber(todayBloomedCount)}
-            <span className="text-sm font-medium text-[var(--text-muted)]"> / {formatNumber(habits.length)}</span>
+            <span dir="ltr" className="inline-block">
+              {formatNumber(todayBloomedCount)}
+              <span className="text-sm font-medium text-[var(--text-muted)]"> / {formatNumber(habits.length)}</span>
+            </span>
           </p>
         </div>
         <div>
@@ -512,7 +519,11 @@ export function HabitsOrchardView({
               </label>
               <select
                 value={frequency}
-                onChange={(e) => setFrequency(e.target.value as Habit['frequency'])}
+                onChange={(e) => {
+                  const nextFreq = e.target.value as Habit['frequency'];
+                  setFrequency(nextFreq);
+                  setSelectedDays(getDefaultSelectedDaysForFrequency(nextFreq));
+                }}
                 className="w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-soft)] px-3 py-2 text-sm text-[var(--text-primary)]"
               >
                 <option value="daily">{bi(FREQUENCY_LABELS.daily)}</option>
@@ -527,10 +538,44 @@ export function HabitsOrchardView({
               </label>
               <input
                 type="time"
+                dir="ltr"
                 value={reminderTime}
                 onChange={(e) => setReminderTime(e.target.value)}
                 className="w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-soft)] px-3 py-2 text-sm text-[var(--text-primary)] tabular-nums"
               />
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+              {t('Reminder weekdays', 'أيام التذكير')}
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {WEEKDAY_OPTIONS.map((d) => {
+                const active = selectedDays.includes(d.day);
+                return (
+                  <button
+                    key={d.day}
+                    type="button"
+                    onClick={() =>
+                      setSelectedDays((prev) =>
+                        prev.includes(d.day)
+                          ? prev.length > 1
+                            ? prev.filter((x) => x !== d.day)
+                            : prev
+                          : [...prev, d.day],
+                      )
+                    }
+                    className={`cursor-pointer rounded-xl px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                      active
+                        ? 'bg-[var(--accent-lavender)] text-white'
+                        : 'bg-[var(--bg-surface-soft)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {mode === 'ar' ? d.shortAr : d.shortEn}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

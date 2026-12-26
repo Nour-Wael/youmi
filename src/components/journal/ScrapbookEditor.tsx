@@ -21,7 +21,7 @@ import {
   Type,
   Undo2,
 } from 'lucide-react';
-import {useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type TouchEvent} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent, type TouchEvent} from 'react';
 import type {
   JournalNotebook,
   JournalPage,
@@ -32,6 +32,8 @@ import type {
   ScrapbookElement,
 } from '../../types/planner.ts';
 import {Modal} from '../ui/Modal.tsx';
+import {CoverStudioModal} from './CoverStudioModal.tsx';
+import {resolveCoverDesign} from './coverPresets.ts';
 import {
   GouacheSticker,
   NOTEBOOK_COVERS,
@@ -41,10 +43,16 @@ import {
   WASHI_PATTERNS,
   type StickerCategory,
 } from './GouacheStickers.tsx';
+import {JournalCoverSurface} from './JournalCoverSurface.tsx';
 import {JOURNAL_TEMPLATES, PAPER_TINT_STYLES, type JournalTemplate} from './JournalTemplates.ts';
 import {JournalFontPicker} from './JournalFontPicker.tsx';
 import {ScrapbookPageCanvas} from './ScrapbookPageCanvas.tsx';
 import {useLanguage} from '../../lib/i18n.tsx';
+import {
+  PREPARE_UPDATE_EVENT,
+  setEditLock,
+  setUnsavedEditLock,
+} from '../../lib/pwaUpdateManager.ts';
 import {
   BORDER_STYLE_LABELS,
   JOURNAL_ELEMENT_TYPES,
@@ -145,6 +153,10 @@ interface ScrapbookEditorProps {
   onDuplicatePage: (pageId: number) => Promise<JournalPage>;
   onReorderPages: (notebookId: number, orderedPageIds: number[]) => Promise<void>;
   onDeletePage: (pageId: number) => Promise<void>;
+  onUpdateNotebook?: (
+    id: number,
+    patch: Partial<Pick<JournalNotebook, 'title' | 'description' | 'coverStyle' | 'coverColor' | 'ribbonColor' | 'frontCover' | 'backCover'>>,
+  ) => Promise<void>;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
@@ -160,25 +172,32 @@ export function ScrapbookEditor({
   onDuplicatePage,
   onReorderPages,
   onDeletePage,
+  onUpdateNotebook,
   onNotify,
 }: ScrapbookEditorProps) {
   const {mode, isRtl, t, formatNumber} = useLanguage();
   const tplName = (id: string, fallback: string) => {
     const entry = JOURNAL_TEMPLATE_LABELS[id];
     if (!entry) return fallback;
-    return mode === 'ar' ? entry.name.ar : mode === 'en' ? entry.name.en : `${entry.name.en} | ${entry.name.ar}`;
+    return mode === 'ar' ? entry.name.ar : entry.name.en;
   };
   const tplDesc = (id: string, fallback: string) => {
     const entry = JOURNAL_TEMPLATE_LABELS[id];
     if (!entry) return fallback;
-    return mode === 'ar' ? entry.description.ar : mode === 'en' ? entry.description.en : entry.description.ar;
+    return mode === 'ar' ? entry.description.ar : entry.description.en;
   };
   const orderedPages = useMemo(
     () => [...pages].sort((a, b) => a.pageOrder - b.pageOrder || a.id - b.id),
     [pages],
   );
 
-  const [isCoverOpen, setIsCoverOpen] = useState(!skipCover && !initialPageId);
+  const [bookStage, setBookStage] = useState<'front' | 'open' | 'back'>(
+    !skipCover && !initialPageId ? 'front' : 'open',
+  );
+  const [coverAnim, setCoverAnim] = useState<'opening' | 'closing' | null>(null);
+  const [curlDir, setCurlDir] = useState<'next' | 'prev' | null>(null);
+  const [coverStudioOpen, setCoverStudioOpen] = useState(false);
+  const [coverStudioSide, setCoverStudioSide] = useState<'front' | 'back'>('front');
   const [spreadIndex, setSpreadIndex] = useState(0); // desktop pair start (0, 2, 4...)
   const [mobileIndex, setMobileIndex] = useState(0);
   const [activePageId, setActivePageId] = useState<number | null>(initialPageId ?? orderedPages[0]?.id ?? null);
@@ -194,8 +213,12 @@ export function ScrapbookEditor({
   // Undo/Redo history per page id
   const [historyMap, setHistoryMap] = useState<Record<number, {past: ScrapbookElement[][]; future: ScrapbookElement[][]}>>({});
   const saveTimersRef = useRef<Map<number, number>>(new Map());
+  const pendingPatchesRef = useRef<Map<number, Partial<Omit<JournalPage, 'id' | 'notebookId' | 'createdAt' | 'updatedAt'>>>>(new Map());
+  const bookAnimTimerRef = useRef<number | null>(null);
+  const curlTimerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const touchStartXRef = useRef<number | null>(null);
+  const pointerStartXRef = useRef<number | null>(null);
 
   // Local editable mirror of pages for instant 60fps dragging/typing
   const [localPages, setLocalPages] = useState<JournalPage[]>(orderedPages);
@@ -226,7 +249,8 @@ export function ScrapbookEditor({
       setSpreadIndex(idx % 2 === 0 ? idx : idx - 1);
       setMobileIndex(idx);
       setActivePageId(initialPageId);
-      setIsCoverOpen(false);
+      setBookStage('open');
+      setCoverAnim(null);
     }
   }, [initialPageId]);
 
@@ -236,13 +260,46 @@ export function ScrapbookEditor({
     }
   }, [activePageId, localPages]);
 
+  // Tell the PWA update manager when a user is actively editing an open journal spread
+  useEffect(() => {
+    setEditLock('scrapbook-editor', bookStage === 'open');
+    return () => {
+      setEditLock('scrapbook-editor', false);
+    };
+  }, [bookStage]);
+
   // Flush pending timers on unmount
   useEffect(() => {
     return () => {
       saveTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
       saveTimersRef.current.clear();
+      pendingPatchesRef.current.clear();
+      setUnsavedEditLock('scrapbook-editor', false);
+      if (bookAnimTimerRef.current) window.clearTimeout(bookAnimTimerRef.current);
+      if (curlTimerRef.current) window.clearTimeout(curlTimerRef.current);
     };
   }, []);
+
+  // Immediately flush any queued journal saves before a user-confirmed PWA update reloads
+  useEffect(() => {
+    const onPrepareUpdate = (e: Event) => {
+      const detail = (e as CustomEvent<{promises: Promise<unknown>[]}>).detail;
+      if (saveTimersRef.current.size === 0 && pendingPatchesRef.current.size === 0) return;
+      saveTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
+      saveTimersRef.current.clear();
+      const entries = Array.from(pendingPatchesRef.current.entries());
+      pendingPatchesRef.current.clear();
+      entries.forEach(([pageId, patch]) => {
+        const p = Promise.resolve(onUpdatePage(pageId, patch)).then(() => {
+          setSaveState('saved');
+        });
+        detail?.promises?.push(p);
+      });
+      setUnsavedEditLock('scrapbook-editor', false);
+    };
+    window.addEventListener(PREPARE_UPDATE_EVENT, onPrepareUpdate);
+    return () => window.removeEventListener(PREPARE_UPDATE_EVENT, onPrepareUpdate);
+  }, [onUpdatePage]);
 
   const coverMeta = NOTEBOOK_COVERS[notebook.coverStyle] ?? NOTEBOOK_COVERS.daily;
 
@@ -250,20 +307,27 @@ export function ScrapbookEditor({
     (pageId: number, patch: Partial<Omit<JournalPage, 'id' | 'notebookId' | 'createdAt' | 'updatedAt'>>) => {
       const existing = saveTimersRef.current.get(pageId);
       if (existing) window.clearTimeout(existing);
+      pendingPatchesRef.current.set(pageId, patch);
+      setUnsavedEditLock('scrapbook-editor', true);
       setSaveState('saving');
       const timer = window.setTimeout(async () => {
         saveTimersRef.current.delete(pageId);
+        pendingPatchesRef.current.delete(pageId);
         try {
           await onUpdatePage(pageId, patch);
           setSaveState('saved');
         } catch {
           setSaveState('error');
           onNotify(t('Could not save page changes.', 'تعذر حفظ تغييرات الصفحة.'), 'error');
+        } finally {
+          if (pendingPatchesRef.current.size === 0) {
+            setUnsavedEditLock('scrapbook-editor', false);
+          }
         }
       }, 650);
       saveTimersRef.current.set(pageId, timer);
     },
-    [onUpdatePage, onNotify],
+    [onUpdatePage, onNotify, t],
   );
 
   const activePage = useMemo(
@@ -410,10 +474,59 @@ export function ScrapbookEditor({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleUndo, handleRedo, selectedElementId, activePage, mutateActivePage]);
 
-  const triggerTurnAnim = (dir: 'next' | 'prev') => {
+  const triggerTurnAnim = useCallback((dir: 'next' | 'prev') => {
     setTurnAnim(dir);
-    window.setTimeout(() => setTurnAnim(null), 380);
+    setCurlDir(dir);
+    if (curlTimerRef.current) window.clearTimeout(curlTimerRef.current);
+    curlTimerRef.current = window.setTimeout(() => {
+      setTurnAnim(null);
+      setCurlDir(null);
+    }, 520);
+  }, []);
+
+  const openCoverStudio = (side: 'front' | 'back' = 'front') => {
+    setCoverStudioSide(side);
+    setCoverStudioOpen(true);
   };
+
+  const openJournalFromCover = useCallback(() => {
+    if (coverAnim) return;
+    if (bookAnimTimerRef.current) window.clearTimeout(bookAnimTimerRef.current);
+    setCoverAnim('opening');
+    bookAnimTimerRef.current = window.setTimeout(() => {
+      setBookStage('open');
+      setCoverAnim(null);
+      if (!activePageId && localPages[0]) {
+        setActivePageId(localPages[0].id);
+      }
+      triggerTurnAnim('next');
+    }, 640);
+  }, [coverAnim, activePageId, localPages, triggerTurnAnim]);
+
+  const closeJournalToFront = useCallback(() => {
+    if (coverAnim) return;
+    if (bookAnimTimerRef.current) window.clearTimeout(bookAnimTimerRef.current);
+    setSelectedElementId(null);
+    setBookStage('front');
+    setCoverAnim('closing');
+    bookAnimTimerRef.current = window.setTimeout(() => {
+      setCoverAnim(null);
+    }, 620);
+  }, [coverAnim]);
+
+  const goBackToLastPageFromBack = useCallback(() => {
+    if (localPages.length === 0) {
+      closeJournalToFront();
+      return;
+    }
+    const lastIdx = localPages.length - 1;
+    const lastSpread = lastIdx % 2 === 0 ? lastIdx : lastIdx - 1;
+    setSpreadIndex(Math.max(0, lastSpread));
+    setMobileIndex(lastIdx);
+    setActivePageId(localPages[lastIdx]?.id ?? null);
+    setBookStage('open');
+    triggerTurnAnim('prev');
+  }, [localPages, closeJournalToFront, triggerTurnAnim]);
 
   const addElementToPage = (pageId: number, el: ScrapbookElement) => {
     mutateActivePage(pageId, (pg) => ({...pg, elements: [...pg.elements, el]}), {recordHistory: true});
@@ -484,7 +597,8 @@ export function ScrapbookEditor({
       setMobileIndex(newIdx);
       setActivePageId(created.id);
       setSelectedElementId(null);
-      setIsCoverOpen(false);
+      setBookStage('open');
+      setCoverAnim(null);
       triggerTurnAnim('next');
       onNotify(mode === 'ar' ? `تمت إضافة "${created.title}".` : `Added "${created.title}".`, 'success');
     } catch {
@@ -592,10 +706,14 @@ export function ScrapbookEditor({
     }
   };
 
-  const goPrev = () => {
+  const goPrev = useCallback(() => {
+    if (bookStage === 'back') {
+      goBackToLastPageFromBack();
+      return;
+    }
     if (isDesktop) {
       if (spreadIndex <= 0) {
-        setIsCoverOpen(true);
+        closeJournalToFront();
         return;
       }
       const next = Math.max(0, spreadIndex - 2);
@@ -603,7 +721,7 @@ export function ScrapbookEditor({
       setActivePageId(localPages[next]?.id ?? null);
     } else {
       if (mobileIndex <= 0) {
-        setIsCoverOpen(true);
+        closeJournalToFront();
         return;
       }
       const next = mobileIndex - 1;
@@ -612,30 +730,69 @@ export function ScrapbookEditor({
     }
     setSelectedElementId(null);
     triggerTurnAnim('prev');
-  };
+  }, [bookStage, goBackToLastPageFromBack, isDesktop, spreadIndex, mobileIndex, localPages, closeJournalToFront, triggerTurnAnim]);
 
-  const goNext = () => {
+  const goNext = useCallback(() => {
+    if (bookStage === 'front') {
+      openJournalFromCover();
+      return;
+    }
     if (isDesktop) {
-      if (spreadIndex + 2 >= localPages.length) return;
+      if (spreadIndex + 2 >= localPages.length) {
+        setSelectedElementId(null);
+        setBookStage('back');
+        return;
+      }
       const next = spreadIndex + 2;
       setSpreadIndex(next);
       setActivePageId(localPages[next]?.id ?? null);
     } else {
-      if (mobileIndex + 1 >= localPages.length) return;
+      if (mobileIndex + 1 >= localPages.length) {
+        setSelectedElementId(null);
+        setBookStage('back');
+        return;
+      }
       const next = mobileIndex + 1;
       setMobileIndex(next);
       setActivePageId(localPages[next]?.id ?? null);
     }
     setSelectedElementId(null);
     triggerTurnAnim('next');
-  };
+  }, [bookStage, openJournalFromCover, isDesktop, spreadIndex, mobileIndex, localPages, triggerTurnAnim]);
+
+  // Keyboard arrow navigation when not editing inputs or modals
+  useEffect(() => {
+    const onArrowNav = (e: KeyboardEvent) => {
+      if (coverStudioOpen || tocOpen || Boolean(confirmTemplate) || selectedElementId) return;
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (inInput) return;
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        if (isRtl) goPrev();
+        else goNext();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        if (isRtl) goNext();
+        else goPrev();
+      }
+    };
+    window.addEventListener('keydown', onArrowNav);
+    return () => window.removeEventListener('keydown', onArrowNav);
+  }, [coverStudioOpen, tocOpen, confirmTemplate, selectedElementId, isRtl, goPrev, goNext]);
 
   const jumpToPage = (idx: number) => {
     setSpreadIndex(idx % 2 === 0 ? idx : idx - 1);
     setMobileIndex(idx);
     setActivePageId(localPages[idx]?.id ?? null);
     setSelectedElementId(null);
-    setIsCoverOpen(false);
+    setBookStage('open');
+    setCoverAnim(null);
     setTocOpen(false);
     triggerTurnAnim('next');
   };
@@ -648,8 +805,33 @@ export function ScrapbookEditor({
     if (touchStartXRef.current === null || selectedElementId) return;
     const dx = e.changedTouches[0].clientX - touchStartXRef.current;
     touchStartXRef.current = null;
-    if (dx < -55) goNext();
-    else if (dx > 55) goPrev();
+    if (isRtl) {
+      if (dx > 55) goNext();
+      else if (dx < -55) goPrev();
+    } else {
+      if (dx < -55) goNext();
+      else if (dx > 55) goPrev();
+    }
+  };
+
+  const onSpreadPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0 || selectedElementId) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, textarea, select, [contenteditable="true"], [data-scrapbook-el]')) return;
+    pointerStartXRef.current = e.clientX;
+  };
+  const onSpreadPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (pointerStartXRef.current === null || selectedElementId) return;
+    const dx = e.clientX - pointerStartXRef.current;
+    pointerStartXRef.current = null;
+    if (Math.abs(dx) < 65) return;
+    if (isRtl) {
+      if (dx > 65) goNext();
+      else if (dx < -65) goPrev();
+    } else {
+      if (dx < -65) goNext();
+      else if (dx > 65) goPrev();
+    }
   };
 
   const canUndo = Boolean(activePage && historyMap[activePage.id]?.past.length);
@@ -671,11 +853,20 @@ export function ScrapbookEditor({
     e.dataTransfer.effectAllowed = 'copy';
   };
 
-  // Closed Book Cover Screen
-  if (isCoverOpen) {
+  const frontCoverDesign = useMemo(
+    () => resolveCoverDesign(notebook, 'front', mode),
+    [notebook, mode],
+  );
+  const backCoverDesign = useMemo(
+    () => resolveCoverDesign(notebook, 'back', mode),
+    [notebook, mode],
+  );
+
+  // Stage 1: Closed Front Hardcover Screen (with realistic 3D swing open/close)
+  if (bookStage === 'front') {
     return (
       <div className="animate-fade-rise flex flex-col items-center gap-6 py-4">
-        <div className="flex w-full items-center justify-between">
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <button
             type="button"
             onClick={onBackToShelf}
@@ -683,76 +874,95 @@ export function ScrapbookEditor({
           >
             {isRtl ? <ArrowRight className="h-4 w-4" /> : <ArrowLeft className="h-4 w-4" />} {t('All notebooks', 'كل الدفاتر')}
           </button>
-          <button
-            type="button"
-            onClick={() => setTocOpen(true)}
-            className="flex items-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-tint-lavender)]"
-          >
-            <LayoutGrid className="h-4 w-4" /> {t('Contents', 'الفهرس')}
-          </button>
+          <div className="flex items-center gap-2">
+            {onUpdateNotebook && (
+              <button
+                type="button"
+                onClick={() => openCoverStudio('front')}
+                className="flex items-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-tint-lavender)]"
+              >
+                <Palette className="h-4 w-4 text-[var(--accent-lavender)]" /> {t('Customize cover', 'تصميم الغلاف')}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setTocOpen(true)}
+              className="flex items-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-tint-lavender)]"
+            >
+              <LayoutGrid className="h-4 w-4" /> {t('Contents', 'الفهرس')}
+            </button>
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setIsCoverOpen(false);
-            if (!activePageId && localPages[0]) setActivePageId(localPages[0].id);
-          }}
-          className="group relative flex w-full max-w-[340px] cursor-pointer flex-col items-center text-center transition-transform duration-300 hover:-translate-y-1.5"
-          aria-label={`${t('Open', 'فتح')} ${notebook.title}`}
-        >
-          {/* Hardcover Book */}
-          <div
-            style={{backgroundColor: coverMeta.bg}}
-            className="relative aspect-[3/4] w-full overflow-hidden rounded-s-[10px] rounded-e-[22px] shadow-[14px_18px_38px_-14px_rgba(65,50,82,0.42),4px_4px_0_#EFE7DC,8px_8px_0_#E3D9CD]"
+        <div className="book-stage flex w-full flex-col items-center py-2">
+          <button
+            type="button"
+            onClick={openJournalFromCover}
+            onTouchStart={onTouchStart}
+            onTouchEnd={(e) => {
+              if (touchStartXRef.current === null) return;
+              const dx = e.changedTouches[0].clientX - touchStartXRef.current;
+              touchStartXRef.current = null;
+              if (isRtl ? dx > 45 : dx < -45) openJournalFromCover();
+            }}
+            className="group relative aspect-[3/4] w-full max-w-[360px] cursor-pointer text-start transition-transform duration-300 hover:-translate-y-1.5"
+            aria-label={`${t('Open', 'فتح')} ${notebook.title}`}
           >
-            {coverMeta.image && (
-              <img
-                src={coverMeta.image}
-                alt={notebook.title}
-                className="h-full w-full object-cover opacity-95 transition-transform duration-500 group-hover:scale-[1.03]"
-              />
-            )}
-            {/* Spine shading */}
-            <div
-              className="pointer-events-none absolute inset-y-0 start-0 w-7"
-              style={{
-                background: `linear-gradient(to ${isRtl ? 'left' : 'right'}, ${coverMeta.spine}, rgba(81,68,95,0.22) 70%, transparent)`,
-              }}
-            />
-            {/* Cream stitched frame overlay */}
-            <div className="pointer-events-none absolute inset-5 rounded-xl border border-white/55" />
-
-            {/* Bookplate title card */}
-            <div className="absolute inset-x-8 top-[34%] flex flex-col items-center rounded-2xl border border-[#DFD4C4] bg-[#FFFDF8]/92 px-5 py-5 shadow-[0_8px_22px_-12px_rgba(65,50,82,0.3)] backdrop-blur-[2px]">
-              <span className={`${mode === 'en' ? 'font-hand text-base' : 'font-arabic text-xs'} text-[#85818D]`}>
-                {t('YOUMI Journal', 'مذكرات يومي')}
-              </span>
-              <h2 dir="auto" className="mt-1 text-2xl font-bold leading-tight text-[#51445F]">{notebook.title}</h2>
-              {notebook.description && (
-                <p dir="auto" className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#6F647A]">{notebook.description}</p>
-              )}
-              <span className="mt-3 text-[11px] font-medium text-[#85818D] tabular-nums">
-                {mode === 'ar'
-                  ? `${formatNumber(localPages.length)} ${localPages.length === 1 ? 'صفحة' : 'صفحات'}`
-                  : `${localPages.length} ${localPages.length === 1 ? 'page' : 'pages'}`}
-              </span>
+            {/* Inside first page revealed beneath the swinging front cover */}
+            <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-s-[10px] rounded-e-[22px] border border-[#E5DACB] bg-[#FFFBF4] shadow-[inset_16px_0_28px_-20px_rgba(65,50,82,0.22)]">
+              <div className="flex h-full flex-col items-center justify-center p-8 text-center">
+                <span className={`${mode === 'en' ? 'font-hand text-2xl' : 'font-arabic text-xl'} text-[#8E7AA8]`}>
+                  {notebook.title}
+                </span>
+                <p className="mt-2 text-xs text-[#85818D]">
+                  {mode === 'ar'
+                    ? `${formatNumber(localPages.length)} ${localPages.length === 1 ? 'صفحة' : 'صفحات'}`
+                    : `${localPages.length} ${localPages.length === 1 ? 'page' : 'pages'}`}
+                </p>
+              </div>
             </div>
 
-            {/* Bottom ribbon bookmark peeking out */}
+            {/* 3D Hardcover Leaf */}
             <div
-              className="absolute bottom-0 start-14 h-9 w-5 rounded-t-[2px] shadow-sm"
-              style={{
-                backgroundColor: notebook.ribbonColor || coverMeta.defaultRibbon,
-                clipPath: 'polygon(0 0, 100% 0, 100% 100%, 50% 76%, 0 100%)',
-              }}
-            />
-          </div>
+              className={`book-hardcover-depth absolute inset-0 overflow-hidden rounded-s-[10px] rounded-e-[22px] ${
+                coverAnim === 'opening'
+                  ? 'cover-opening-leaf'
+                  : coverAnim === 'closing'
+                    ? 'cover-closing-leaf'
+                    : ''
+              }`}
+            >
+              <JournalCoverSurface
+                design={frontCoverDesign}
+                side="front"
+                ribbonColor={notebook.ribbonColor}
+                interactive={false}
+              />
+            </div>
+          </button>
 
-          <span className="mt-5 flex items-center gap-2 rounded-2xl bg-[var(--accent-lavender)] px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition-opacity group-hover:opacity-92">
-            <BookOpen className="h-4 w-4" /> {t('Open journal', 'فتح الدفتر')}
-          </span>
-        </button>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={openJournalFromCover}
+              className="flex items-center gap-2 rounded-2xl bg-[var(--accent-lavender)] px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-92"
+            >
+              <BookOpen className="h-4 w-4" /> {t('Open journal', 'فتح الدفتر')}
+            </button>
+            {onUpdateNotebook && (
+              <button
+                type="button"
+                onClick={() => openCoverStudio('front')}
+                className="flex items-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-2.5 text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-tint-lavender)]"
+              >
+                <Palette className="h-4 w-4" /> {t('Design cover', 'تخصيص الغلاف')}
+              </button>
+            )}
+          </div>
+          <p className="mt-2 text-xs text-[var(--text-muted)]">
+            {t('Tap or swipe the cover to open', 'اضغطي على الغلاف أو اسحبيه للفتح')}
+          </p>
+        </div>
 
         {/* TOC Modal even from cover */}
         <TOCModal
@@ -766,6 +976,109 @@ export function ScrapbookEditor({
           onDelete={(id) => void handleDeleteCurrentPage(id)}
           onMove={(idx, dir) => void handleReorderSingle(idx, dir)}
         />
+
+        {onUpdateNotebook && (
+          <CoverStudioModal
+            open={coverStudioOpen}
+            notebook={notebook}
+            initialSide={coverStudioSide}
+            onClose={() => setCoverStudioOpen(false)}
+            onSaveCover={(patch) => onUpdateNotebook(notebook.id, patch)}
+            onNotify={onNotify}
+          />
+        )}
+      </div>
+    );
+  }
+
+  // Stage 3: Back Hardcover Screen (tap or close returns to Front Cover with 3D swing)
+  if (bookStage === 'back') {
+    return (
+      <div className="animate-fade-rise flex flex-col items-center gap-6 py-4">
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={goBackToLastPageFromBack}
+            className="flex items-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-tint-lavender)]"
+          >
+            {isRtl ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />} {t('Previous page', 'الصفحة السابقة')}
+          </button>
+          <div className="flex items-center gap-2">
+            {onUpdateNotebook && (
+              <button
+                type="button"
+                onClick={() => openCoverStudio('back')}
+                className="flex items-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-tint-lavender)]"
+              >
+                <Palette className="h-4 w-4 text-[var(--accent-lavender)]" /> {t('Customize back cover', 'تصميم الغلاف الخلفي')}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onBackToShelf}
+              className="flex items-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              {t('Library', 'المكتبة')}
+            </button>
+          </div>
+        </div>
+
+        <div className="book-stage flex w-full flex-col items-center py-2">
+          <button
+            type="button"
+            onClick={closeJournalToFront}
+            onTouchStart={onTouchStart}
+            onTouchEnd={(e) => {
+              if (touchStartXRef.current === null) return;
+              const dx = e.changedTouches[0].clientX - touchStartXRef.current;
+              touchStartXRef.current = null;
+              if (isRtl ? dx < -45 : dx > 45) goBackToLastPageFromBack();
+              else if (isRtl ? dx > 45 : dx < -45) closeJournalToFront();
+            }}
+            className="book-hardcover-depth group relative aspect-[3/4] w-full max-w-[360px] cursor-pointer overflow-hidden rounded-s-[22px] rounded-e-[10px] text-start transition-transform duration-300 hover:-translate-y-1.5"
+            aria-label={t('Close journal and return to front cover', 'إغلاق الدفتر والعودة إلى الغلاف الأمامي')}
+          >
+            <JournalCoverSurface
+              design={backCoverDesign}
+              side="back"
+              ribbonColor={notebook.ribbonColor}
+              interactive={false}
+            />
+          </button>
+
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={closeJournalToFront}
+              className="flex items-center gap-2 rounded-2xl bg-[var(--accent-lavender)] px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-92"
+            >
+              <BookOpen className="h-4 w-4" /> {t('Close journal', 'إغلاق الدفتر')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void handleNewPage().then(() => setBookStage('open'));
+              }}
+              className="flex items-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-2.5 text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-tint-lavender)]"
+            >
+              <Plus className="h-4 w-4" /> {t('Add new page', 'إضافة صفحة جديدة')}
+            </button>
+          </div>
+          <p className="mt-2 text-xs text-[var(--text-muted)]">
+            {t('The end — tap the back cover to close', 'نهاية الدفتر — اضغطي على الغلاف الخلفي للإغلاق')}
+          </p>
+        </div>
+
+        {onUpdateNotebook && (
+          <CoverStudioModal
+            open={coverStudioOpen}
+            notebook={notebook}
+            initialSide={coverStudioSide}
+            onClose={() => setCoverStudioOpen(false)}
+            onSaveCover={(patch) => onUpdateNotebook(notebook.id, patch)}
+            onNotify={onNotify}
+          />
+        )}
       </div>
     );
   }
@@ -784,11 +1097,23 @@ export function ScrapbookEditor({
           </button>
           <button
             type="button"
-            onClick={() => setIsCoverOpen(true)}
+            onClick={closeJournalToFront}
             className="hidden h-9 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] sm:flex"
           >
             {t('Cover', 'الغلاف')}
           </button>
+          {onUpdateNotebook && (
+            <button
+              type="button"
+              onClick={() => openCoverStudio('front')}
+              className="flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-tint-lavender)]"
+              title={t('Customize cover', 'تصميم الغلاف')}
+              aria-label={t('Customize cover', 'تصميم الغلاف')}
+            >
+              <Palette className="h-3.5 w-3.5 text-[var(--accent-lavender)]" />
+              <span className="hidden md:inline">{t('Cover studio', 'استوديو الغلاف')}</span>
+            </button>
+          )}
           <div className="min-w-0 ps-1">
             <h2 dir="auto" className="truncate py-0.5 text-base font-bold text-[var(--text-primary)]">{notebook.title}</h2>
           </div>
@@ -814,7 +1139,7 @@ export function ScrapbookEditor({
             title={t('Undo (Ctrl+Z)', 'تراجع')}
             aria-label={t('Undo', 'تراجع')}
           >
-            <Undo2 className="h-4 w-4" />
+            <Undo2 className="h-4 w-4 rtl:-scale-x-100" />
           </button>
           <button
             type="button"
@@ -824,7 +1149,7 @@ export function ScrapbookEditor({
             title={t('Redo (Ctrl+Shift+Z)', 'إعادة')}
             aria-label={t('Redo', 'إعادة')}
           >
-            <Redo2 className="h-4 w-4" />
+            <Redo2 className="h-4 w-4 rtl:-scale-x-100" />
           </button>
           <button
             type="button"
@@ -855,14 +1180,29 @@ export function ScrapbookEditor({
           <div
             onTouchStart={onTouchStart}
             onTouchEnd={onTouchEnd}
-            className={`animate-book-open relative flex w-full items-center justify-center ${
+            onPointerDown={onSpreadPointerDown}
+            onPointerUp={onSpreadPointerUp}
+            className={`book-stage animate-book-open relative flex w-full items-center justify-center overflow-hidden rounded-2xl ${
               turnAnim === 'next' ? 'animate-turn-next' : turnAnim === 'prev' ? 'animate-turn-prev' : ''
             }`}
           >
+            {/* Realistic 3D Page-Curl Flipping Sheet Overlay */}
+            {curlDir && (
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-y-0 z-30 rounded-xl shadow-[0_14px_34px_-12px_rgba(45,30,60,0.34)] ${
+                  isDesktop ? 'w-1/2 end-0' : 'inset-x-0'
+                } ${curlDir === 'next' ? 'page-curl-next' : 'page-curl-prev'}`}
+                style={{
+                  background:
+                    'linear-gradient(100deg, rgba(255,252,246,0.97) 0%, rgba(246,238,226,0.94) 55%, rgba(226,214,200,0.88) 100%)',
+                }}
+              />
+            )}
             {isDesktop ? (
               <div className="relative grid w-full max-w-[820px] grid-cols-2 items-stretch">
-                {/* Left Page */}
-                <div className="book-stack-left relative z-[2] rounded-l-[14px]">
+                {/* Leading Page (Left in LTR, Right in RTL) */}
+                <div className="book-stack-left relative z-[2] rounded-s-[14px]">
                   {leftPage ? (
                     <ScrapbookPageCanvas
                       page={leftPage}
@@ -901,11 +1241,11 @@ export function ScrapbookEditor({
                           width: 48,
                           rotation: 0,
                           zIndex: leftPage.elements.reduce((m, e) => Math.max(m, e.zIndex), 1) + 1,
-                          content: 'Write here...',
-                          fontFamily: 'sans',
+                          content: t('Write here...', 'اكتبي هنا...'),
+                          fontFamily: mode === 'ar' ? 'marhey' : 'sans',
                           fontSize: 14,
                           color: PAPER_TINT_STYLES[leftPage.paperTint]?.ink ?? '#51445F',
-                          align: 'left',
+                          align: mode === 'ar' ? 'right' : 'left',
                         })
                       }
                     />
@@ -914,7 +1254,7 @@ export function ScrapbookEditor({
 
                 {/* Central Spine Seam */}
                 <div
-                  className="pointer-events-none absolute top-0 bottom-0 left-1/2 z-10 w-6 -translate-x-1/2"
+                  className="pointer-events-none inset-x-0 mx-auto absolute top-0 bottom-0 z-10 w-6"
                   style={{
                     background:
                       'linear-gradient(to right, transparent, rgba(58,42,74,0.18) 46%, rgba(45,30,60,0.28) 50%, rgba(58,42,74,0.18) 54%, transparent)',
@@ -922,15 +1262,15 @@ export function ScrapbookEditor({
                 />
                 {/* Ribbon peeking along spine */}
                 <div
-                  className="pointer-events-none absolute -bottom-2 left-1/2 z-20 h-7 w-3 -translate-x-1/2 rounded-b-[2px] opacity-90 shadow-xs"
+                  className="pointer-events-none inset-x-0 mx-auto absolute -bottom-2 z-20 h-7 w-3 rounded-b-[2px] opacity-90 shadow-xs"
                   style={{
                     backgroundColor: notebook.ribbonColor || coverMeta.defaultRibbon,
                     clipPath: 'polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%)',
                   }}
                 />
 
-                {/* Right Page */}
-                <div className="book-stack-right relative z-[1] rounded-r-[14px]">
+                {/* Trailing Page (Right in LTR, Left in RTL) */}
+                <div className="book-stack-right relative z-[1] rounded-e-[14px]">
                   {rightPage ? (
                     <ScrapbookPageCanvas
                       page={rightPage}
@@ -969,11 +1309,11 @@ export function ScrapbookEditor({
                           width: 48,
                           rotation: 0,
                           zIndex: rightPage.elements.reduce((m, e) => Math.max(m, e.zIndex), 1) + 1,
-                          content: 'Write here...',
-                          fontFamily: 'sans',
+                          content: t('Write here...', 'اكتبي هنا...'),
+                          fontFamily: mode === 'ar' ? 'marhey' : 'sans',
                           fontSize: 14,
                           color: PAPER_TINT_STYLES[rightPage.paperTint]?.ink ?? '#51445F',
-                          align: 'left',
+                          align: mode === 'ar' ? 'right' : 'left',
                         })
                       }
                     />
@@ -981,7 +1321,7 @@ export function ScrapbookEditor({
                     <button
                       type="button"
                       onClick={() => void handleNewPage()}
-                      className="book-page-right flex aspect-[3/4] w-full flex-col items-center justify-center rounded-r-[14px] bg-[#FAF4EC] px-6 text-center text-[var(--text-muted)] transition-colors hover:bg-[#F5ECE2]"
+                      className="book-page-right flex aspect-[3/4] w-full flex-col items-center justify-center rounded-e-[14px] bg-[#FAF4EC] px-6 text-center text-[var(--text-muted)] transition-colors hover:bg-[#F5ECE2]"
                     >
                       <Plus className="h-7 w-7 opacity-60" />
                       <span className={`${mode === 'en' ? 'font-hand text-2xl' : 'font-arabic text-xl'} mt-2 text-[var(--text-primary)]`}>
@@ -1030,11 +1370,11 @@ export function ScrapbookEditor({
                         width: 58,
                         rotation: 0,
                         zIndex: singlePage.elements.reduce((m, e) => Math.max(m, e.zIndex), 1) + 1,
-                        content: 'Write here...',
-                        fontFamily: 'sans',
+                        content: t('Write here...', 'اكتبي هنا...'),
+                        fontFamily: mode === 'ar' ? 'marhey' : 'sans',
                         fontSize: 14,
                         color: PAPER_TINT_STYLES[singlePage.paperTint]?.ink ?? '#51445F',
-                        align: 'left',
+                        align: mode === 'ar' ? 'right' : 'left',
                       })
                     }
                   />
@@ -1152,16 +1492,12 @@ export function ScrapbookEditor({
 
               <button
                 type="button"
-                onClick={() => {
-                  const atEnd = isDesktop ? spreadIndex + 2 >= localPages.length : mobileIndex + 1 >= localPages.length;
-                  if (atEnd) void handleNewPage();
-                  else goNext();
-                }}
+                onClick={goNext}
                 className="flex items-center gap-1.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-tint-lavender)]"
               >
                 <span>
                   {(isDesktop ? spreadIndex + 2 >= localPages.length : mobileIndex + 1 >= localPages.length)
-                    ? t('New page', 'صفحة جديدة')
+                    ? t('Back cover', 'الغلاف الخلفي')
                     : t('Next', 'التالي')}
                 </span>
                 {isRtl ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
@@ -1855,6 +2191,17 @@ export function ScrapbookEditor({
         onDelete={(id) => void handleDeleteCurrentPage(id)}
         onMove={(idx, dir) => void handleReorderSingle(idx, dir)}
       />
+
+      {onUpdateNotebook && (
+        <CoverStudioModal
+          open={coverStudioOpen}
+          notebook={notebook}
+          initialSide={coverStudioSide}
+          onClose={() => setCoverStudioOpen(false)}
+          onSaveCover={(patch) => onUpdateNotebook(notebook.id, patch)}
+          onNotify={onNotify}
+        />
+      )}
     </div>
   );
 }

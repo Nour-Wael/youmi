@@ -333,9 +333,9 @@ export function ScrapbookPageCanvas({
 
   const sideShadowClass =
     side === 'left'
-      ? 'book-page-left rounded-l-[14px] rounded-r-[4px]'
+      ? 'book-page-left rounded-s-[14px] rounded-e-[4px]'
       : side === 'right'
-        ? 'book-page-right rounded-r-[14px] rounded-l-[4px]'
+        ? 'book-page-right rounded-e-[14px] rounded-s-[4px]'
         : 'rounded-[16px] shadow-[0_14px_34px_-16px_rgba(68,52,84,0.28)]';
 
   const borderFrameStyle = () => {
@@ -393,7 +393,7 @@ export function ScrapbookPageCanvas({
       {/* Subtle page header strip (date & mood indicator) */}
       {!compact && (
         <div
-          className="pointer-events-none absolute top-2.5 right-4 left-4 z-[2] flex items-center justify-between text-[10px] opacity-55"
+          className="pointer-events-none absolute top-2.5 inset-x-4 z-[2] flex items-center justify-between text-[10px] opacity-55"
           data-paper-layer="true"
         >
           <span className="truncate font-medium">{mode === 'ar' ? formatDate(page.date) : page.date}</span>
@@ -661,7 +661,7 @@ export function ScrapbookPageCanvas({
                 <div
                   onPointerDown={(e) => startResize(e, item)}
                   aria-label={t('Resize element', 'تغيير حجم العنصر')}
-                  className="absolute -right-1.5 -bottom-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-full border-2 border-white bg-[var(--accent-lavender)] shadow-sm"
+                  className="absolute -end-1.5 -bottom-1.5 h-3.5 w-3.5 cursor-nwse-resize rtl:cursor-nesw-resize rounded-full border-2 border-white bg-[var(--accent-lavender)] shadow-sm"
                 />
               </>
             )}
@@ -672,8 +672,8 @@ export function ScrapbookPageCanvas({
       {/* Page Number Footer */}
       {!compact && (
         <div
-          className={`pointer-events-none absolute right-0 bottom-2.5 left-0 z-[2] text-center text-[11px] font-medium opacity-50 tabular-nums ${
-            side === 'left' ? 'pr-3 text-left pl-4' : side === 'right' ? 'pl-3 text-right pr-4' : 'text-center'
+          className={`pointer-events-none absolute inset-x-0 bottom-2.5 z-[2] text-center text-[11px] font-medium opacity-50 tabular-nums ${
+            side === 'left' ? 'pe-3 text-start ps-4' : side === 'right' ? 'ps-3 text-end pe-4' : 'text-center'
           }`}
           data-paper-layer="true"
         >
